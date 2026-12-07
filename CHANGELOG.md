@@ -1,5 +1,15 @@
 # Changelog
 
+## [1.8.4](https://github.com/batonogov/xray-health-exporter/compare/v1.8.3...v1.8.4) (2026-12-07)
+
+
+### Dependencies
+
+* **deps:** bump actions/setup-go ([#190](https://github.com/batonogov/xray-health-exporter/issues/190)) ([3a064bc](https://github.com/batonogov/xray-health-exporter/commit/3a064bc148870d602ba1de42bbeb42a2670704c7))
+* **deps:** bump golang ([#189](https://github.com/batonogov/xray-health-exporter/issues/189)) ([79c8eb3](https://github.com/batonogov/xray-health-exporter/commit/79c8eb34191ff80190c7b2f924a8e67bb50853f0))
+* **deps:** bump the go-dependencies group with 2 updates ([#191](https://github.com/batonogov/xray-health-exporter/issues/191)) ([73c446f](https://github.com/batonogov/xray-health-exporter/commit/73c446f684a2b152ce8fd833b49783aee67a1de5))
+* **deps:** bump xray-core to v26.11.9 ([#193](https://github.com/batonogov/xray-health-exporter/issues/193)) ([19f9fc7](https://github.com/batonogov/xray-health-exporter/commit/19f9fc7fed287ae44ca95289461c368556c86a13))
+
 ## [1.8.3](https://github.com/batonogov/xray-health-exporter/compare/v1.8.2...v1.8.3) (2026-11-20)
 
 

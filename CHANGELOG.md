@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.8.5](https://github.com/batonogov/xray-health-exporter/compare/v1.8.4...v1.8.5) (2026-12-11)
+
+
+### Dependencies
+
+* **deps:** bump alpine ([#194](https://github.com/batonogov/xray-health-exporter/issues/194)) ([0d042a9](https://github.com/batonogov/xray-health-exporter/commit/0d042a986981692bd43c8d42c7f4c712dfa5f2a5))
+* **deps:** bump softprops/action-gh-release ([#195](https://github.com/batonogov/xray-health-exporter/issues/195)) ([54011b0](https://github.com/batonogov/xray-health-exporter/commit/54011b081463fad2ce482490ba2cfb51e01c5415))
+
 ## [1.8.4](https://github.com/batonogov/xray-health-exporter/compare/v1.8.3...v1.8.4) (2026-12-07)
 
 

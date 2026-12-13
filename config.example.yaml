@@ -1,22 +1,22 @@
-# Конфигурация Xray Health Exporter
+# Xray Health Exporter configuration
 
-# Глобальные значения по умолчанию (опционально)
-# Эти значения будут использоваться для всех туннелей, если не переопределены
+# Global defaults (optional)
+# Used for every tunnel unless the tunnel overrides them
 defaults:
   check_url: "https://www.google.com"
   check_interval: "30s"
   check_timeout: "30s"
   max_backoff: "5m"
   backoff_multiplier: 2.0
-  check_method: "http" # http, ip или download
+  check_method: "http" # http, ip or download
   ip_check_url: "https://api.ipify.org?format=text"
   download_url: "https://proof.ovh.net/files/1Mb.dat"
   download_timeout: "60s"
   download_min_size: 51200
 
-# Подписки: текст/Base64 (VLESS, VMess, Trojan, Shadowsocks, Hysteria2, WireGuard), Xray JSON или Clash.
-# При ошибке сохраняется последний рабочий список в памяти.
-# Удалите демонстрационную подписку, если она не нужна: ошибка её первой загрузки блокирует запуск.
+# Subscriptions: text/Base64 (VLESS, VMess, Trojan, Shadowsocks, Hysteria2, WireGuard), Xray JSON, or Clash.
+# The last working list is kept in memory when a refresh fails.
+# Remove the demo subscription if you do not need it: a failed first fetch blocks startup.
 subscriptions:
   - url: "https://provider.example.com/subscribe?token=replace-me"
     name: "primary"
@@ -27,49 +27,56 @@ subscriptions:
     # headers:
     #   Authorization: "Bearer replace-me"
 
-# Список статических туннелей для мониторинга
+# Static list of tunnels to monitor
 tunnels:
-  # Первый туннель - используются все значения по умолчанию
+  # First tunnel: all defaults
   - name: "Server 1"
     url: "vless://your-uuid@example.com:443?type=tcp&security=reality&pbk=your-public-key&sni=google.com&fp=chrome&sid=short-id"
 
-  # Второй туннель - с переопределением URL для проверки
+  # Second tunnel: overrides the check URL
   - name: "Server 2"
     url: "vless://your-uuid@example2.com:443?type=tcp&security=reality&pbk=your-public-key&sni=google.com&fp=chrome"
     check_url: "https://www.cloudflare.com"
 
-  # Третий туннель - с переопределением таймаута и интервала
+  # Third tunnel: overrides the timeout and interval
   - name: "Server 3"
     url: "vless://your-uuid@example3.com:443?type=tcp&security=tls&sni=example3.com&fp=chrome"
     check_interval: "60s"
     check_timeout: "45s"
 
-  # Туннель без имени (будет использоваться "host:port" в качестве имени)
+  # Tunnel without a name: "host:port" is used as the name
   - url: "vless://your-uuid@example4.com:443?type=tcp&security=reality&pbk=your-public-key&sni=google.com&fp=chrome"
     check_url: "https://1.1.1.1"
 
-  # Туннель с кастомным SOCKS портом (опционально, по умолчанию — автоназначение)
+  # Tunnel with a custom SOCKS port (optional, auto-assigned by default)
   - name: "Server 5"
     url: "vless://your-uuid@example5.com:443?type=tcp&security=reality&pbk=your-public-key&sni=google.com&fp=chrome"
     socks_port: 2080
 
-  # Современный XHTTP + Reality; extra передаётся в xhttpSettings без потерь
+  # Modern XHTTP + Reality; extra is passed into xhttpSettings without loss
   - name: "XHTTP Server"
     url: "vless://your-uuid@example6.com:443?type=xhttp&security=reality&pbk=your-public-key&sni=example.com&fp=chrome&path=%2Fapi&mode=stream-up&extra=%7B%22xPaddingBytes%22%3A%22100-1000%22%7D"
 
-  # gRPC + TLS; serviceName обязателен для gRPC
+  # gRPC + TLS; serviceName is required for gRPC
   - name: "gRPC Server"
     url: "vless://your-uuid@example7.com:443?type=grpc&security=tls&sni=example7.com&fp=chrome&serviceName=grpc-service&authority=example7.com"
 
-  # Нативный Xray JSON использует протоколы/транспорты, зарегистрированные
-  # во встроенной версии Xray-core из go.mod. Секции log и inbounds заменяются:
-  # экспортёр добавляет собственный log и один локальный SOCKS5 inbound.
-  # Остальные секции верхнего уровня, включая outbounds, сохраняются.
+  # Hysteria2 and WireGuard share links are accepted as-is
+  - name: "Hysteria2 Server"
+    url: "hysteria2://your-password@example.com:443?sni=example.com&obfs=salamander&obfs-password=your-obfs-password"
+
+  - name: "WireGuard Server"
+    url: "wireguard://your-private-key@example.com:51820?publickey=your-peer-public-key&address=10.0.0.2%2F32"
+
+  # A native Xray JSON config is limited to the protocols and transports registered in
+  # the embedded Xray-core version from go.mod. The log and inbounds sections are replaced:
+  # the exporter adds its own log and one local SOCKS5 inbound.
+  # Other top-level sections, including outbounds, are preserved.
   - name: "Native Xray outbound"
     xray_config_file: "/etc/xray/outbound.json"
 
-# Примечания:
-# - Требуется как минимум один статический туннель или подписка
-# - URL-туннель: валидная ссылка VLESS, VMess, Trojan или Shadowsocks
-# - SOCKS порты назначаются автоматически начиная с 1080 (1080, 1081, 1082, ...), или можно задать явно через socks_port
-# - Формат duration: "30s", "1m", "1h30m"; интервалы, таймауты и max_backoff строго положительные
+# Notes:
+# - At least one static tunnel or subscription is required
+# - A URL tunnel is a valid VLESS, VMess, Trojan, Shadowsocks, Hysteria2, or WireGuard share link
+# - SOCKS ports are assigned automatically from 1080 (1080, 1081, 1082, ...), or set explicitly with socks_port
+# - Durations use the Go format: "30s", "1m", "1h30m"; intervals, timeouts, and max_backoff must be positive

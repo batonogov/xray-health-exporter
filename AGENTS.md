@@ -5,7 +5,7 @@ This file is the canonical source of agent guidance. `CLAUDE.md` is a thin point
 
 > Deep reference lives in [`docs/`](./docs/):
 > [architecture](./docs/architecture.md) · [configuration](./docs/configuration.md) · [metrics](./docs/metrics.md) · [check-methods](./docs/check-methods.md)
-> User-facing docs: [`README.md`](./README.md) (EN) / [`README.ru.md`](./README.ru.md) (RU)
+> User-facing docs: [`README.md`](./README.md) (EN) / [`README.ru.md`](./README.ru.md) (RU) / [`README.fa.md`](./README.fa.md) (FA) / [`README.zh-CN.md`](./README.zh-CN.md) (zh-CN)
 
 ## Project overview
 
@@ -31,7 +31,7 @@ task run            # go run ./cmd/exporter
 task docker-build
 ```
 
-GitHub Actions additionally enforces the 80% coverage threshold, runs `golangci-lint` and `govulncheck`, and builds the Docker image; `task ci-test` does not.
+GitHub Actions additionally enforces the 80% coverage threshold, runs the `golangci-lint` and `govulncheck` workflows, and builds the Docker image; `task ci-test` does not.
 
 Run a single test:
 
@@ -44,13 +44,14 @@ Local run: `CONFIG_FILE=./config.yaml go run ./cmd/exporter` (listens on `:9273`
 ## Conventions
 
 - **Go formatting**: `gofmt -s` is enforced in CI; unformatted code fails the build.
-- **Coverage gate**: CI requires **≥ 80%** total coverage (`THRESHOLD=80` in `.github/workflows/test.yml`).
+- **Coverage gate**: CI requires **≥ 80%** total coverage (`THRESHOLD=80` in `.github/workflows/ci.yml`).
+- **Linting**: `golangci-lint` (`.golangci.yml`) runs in its own workflow; use `task lint` locally.
 - **Linting**: `golangci-lint` (`.golangci.yml`) runs in CI; use `task lint` locally.
 - **Tests**: write/extend tests for code you change, even if not asked. Tests live next to source (`*_test.go`).
 - **Conventional commits**: the repo uses release-please (`release-type: go`). Commit types `docs`/`ci`/`test`/`style`/`build` are hidden from the CHANGELOG.
 - **Versioning**: version + commit are injected via `-ldflags="-X main.Version=... -X main.Commit=..."` (see `task build`).
 - **Secrets**: never commit `config.yaml` (gitignored) or any credentials. Use [`config.example.yaml`](./config.example.yaml) as a template. Pre-commit runs gitleaks + private-key detection.
-- **Language**: source comments, commit messages, PR descriptions, `README.md`, and `docs/*.md` are in English. Keep the Russian user-facing mirrors (`README.ru.md` and comments in `config.example.yaml`) aligned whenever behavior changes.
+- **Language**: English everywhere: source comments, workflows, release notes, commit messages, PR descriptions, `README.md`, `config.example.yaml`, and `docs/*.md`. `README.ru.md`, `README.fa.md`, and `README.zh-CN.md` are user-facing mirrors of `README.md`: update them in the same change as the English original.
 
 ## Architecture (brief)
 

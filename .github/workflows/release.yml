@@ -1,4 +1,4 @@
-name: Релиз
+name: Release
 
 on:
   release:
@@ -7,29 +7,35 @@ on:
 permissions:
   contents: write
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.release.tag_name }}
+  cancel-in-progress: false
+
 jobs:
   version:
+    name: Derive image tags
     runs-on: ubuntu-latest
     outputs:
       version: ${{ steps.version.outputs.version }}
       version_short: ${{ steps.version.outputs.version_short }}
       version_major: ${{ steps.version.outputs.version_major }}
     steps:
-      - name: Извлечение версии из тега
+      - name: Derive image tags from the release tag
         id: version
         env:
           TAG_NAME: ${{ github.event.release.tag_name }}
         run: |
-          echo "version=$TAG_NAME" >> $GITHUB_OUTPUT
+          echo "version=$TAG_NAME" >> "$GITHUB_OUTPUT"
           # v1.2.3 -> v1.2
-          SHORT=$(echo "$TAG_NAME" | cut -d. -f1,2)
-          echo "version_short=$SHORT" >> $GITHUB_OUTPUT
+          short=$(echo "$TAG_NAME" | cut -d. -f1,2)
+          echo "version_short=$short" >> "$GITHUB_OUTPUT"
           # v1.2.3 -> v1
-          MAJOR=$(echo "$TAG_NAME" | cut -d. -f1)
-          echo "version_major=$MAJOR" >> $GITHUB_OUTPUT
-          echo "Версия: $TAG_NAME (короткая: $SHORT, major: $MAJOR)"
+          major=$(echo "$TAG_NAME" | cut -d. -f1)
+          echo "version_major=$major" >> "$GITHUB_OUTPUT"
+          echo "Version: $TAG_NAME (short: $short, major: $major)"
 
   build:
+    name: Build binaries
     needs: version
     runs-on: ubuntu-latest
     strategy:
@@ -43,67 +49,83 @@ jobs:
             goarch: arm
 
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Check out code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - name: Настройка Go
+      - name: Set up Go
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version: "1.27"
           check-latest: true
+          cache: true
 
-      - name: Сборка
+      - name: Build
         env:
+          VERSION: ${{ needs.version.outputs.version }}
+          COMMIT: ${{ github.sha }}
           GOOS: ${{ matrix.goos }}
           GOARCH: ${{ matrix.goarch }}
           GOARM: ${{ matrix.goarch == 'arm' && '7' || '' }}
-          CGO_ENABLED: 0
+          CGO_ENABLED: "0"
         run: |
-          go build -ldflags="-s -w -X main.Version=${{ needs.version.outputs.version }} -X main.Commit=${{ github.sha }}" \
-            -o xray-health-exporter-${{ matrix.goos }}-${{ matrix.goarch }} ./cmd/exporter
+          binary="xray-health-exporter-${GOOS}-${GOARCH}"
+          go build -ldflags="-s -w -X main.Version=${VERSION} -X main.Commit=${COMMIT}" -o "${binary}" ./cmd/exporter
+          sha256sum "${binary}" > "${binary}.sha256"
 
-      - name: Загрузка артефакта
+      - name: Upload binary and checksum
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: xray-health-exporter-${{ matrix.goos }}-${{ matrix.goarch }}
-          path: xray-health-exporter-${{ matrix.goos }}-${{ matrix.goarch }}
+          path: |
+            xray-health-exporter-${{ matrix.goos }}-${{ matrix.goarch }}
+            xray-health-exporter-${{ matrix.goos }}-${{ matrix.goarch }}.sha256
 
   docker:
+    name: Publish container image
     needs: [version, build]
     runs-on: ubuntu-latest
     permissions:
       contents: read
       packages: write
+      id-token: write
+      attestations: write
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Check out code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - name: Скачивание собранных бинарников
+      - name: Download binaries
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           path: artifacts
           pattern: xray-health-exporter-linux-*
 
-      - name: Настройка QEMU
+      - name: Set up QEMU
         uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
 
-      - name: Настройка Docker Buildx
+      - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
 
-      - name: Вход в GitHub Container Registry
+      - name: Log in to GitHub Container Registry
         uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Сборка и публикация
+      - name: Build and push
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
           file: Dockerfile.release
           platforms: linux/amd64,linux/arm64,linux/arm/v7
           push: true
+          provenance: mode=max
+          sbom: true
           build-args: |
             VERSION=${{ needs.version.outputs.version }}
+          labels: |
+            org.opencontainers.image.revision=${{ github.sha }}
+            org.opencontainers.image.source=https://github.com/${{ github.repository }}
           tags: |
             ghcr.io/${{ github.repository }}:${{ needs.version.outputs.version }}
             ghcr.io/${{ github.repository }}:${{ needs.version.outputs.version_short }}
@@ -113,50 +135,35 @@ jobs:
           cache-to: type=gha,mode=max
 
   release:
+    name: Publish release assets
     needs: [version, build, docker]
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-
-      - name: Скачивание Linux AMD64 бинарника
+      - name: Download binaries and checksums
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: xray-health-exporter-linux-amd64
-          path: artifacts/xray-health-exporter-linux-amd64
+          path: artifacts
+          pattern: xray-health-exporter-linux-*
 
-      - name: Скачивание Linux ARM64 бинарника
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: xray-health-exporter-linux-arm64
-          path: artifacts/xray-health-exporter-linux-arm64
-
-      - name: Скачивание Linux ARM бинарника
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: xray-health-exporter-linux-arm
-          path: artifacts/xray-health-exporter-linux-arm
-
-      - name: Обновление релиза
+      - name: Attach assets and installation notes
         uses: softprops/action-gh-release@88b783939ccdbabad21b9a37510aed7fad5f2e60 # v3.0.5
         with:
           tag_name: ${{ needs.version.outputs.version }}
           append_body: true
           body: |
 
-            ### Установка
+            ### Install
 
-            **Бинарники:**
-            - **Linux x64**: `xray-health-exporter-linux-amd64`
-            - **Linux ARM64**: `xray-health-exporter-linux-arm64`
-            - **Linux ARM (32-bit)**: `xray-health-exporter-linux-arm`
+            **Binaries** for Linux x64 (`amd64`), ARM64, and 32-bit ARM. Each binary ships with a `.sha256` file:
 
             ```bash
-            chmod +x xray-health-exporter-*
-            export CONFIG_FILE=./config.yaml
-            ./xray-health-exporter-linux-amd64
+            chmod +x xray-health-exporter-linux-amd64
+            sha256sum -c xray-health-exporter-linux-amd64.sha256
+            CONFIG_FILE=./config.yaml ./xray-health-exporter-linux-amd64
             ```
 
-            **Docker:**
+            **Docker image** with SLSA provenance and an SBOM attached:
+
             ```bash
             docker pull ghcr.io/${{ github.repository }}:${{ needs.version.outputs.version }}
             docker run --rm \
@@ -165,6 +172,6 @@ jobs:
               ghcr.io/${{ github.repository }}:${{ needs.version.outputs.version }}
             ```
 
-            Туннели можно задавать тремя способами: ссылки VLESS/VMess/Trojan/Shadowsocks, нативный Xray JSON-конфиг (`xray_config_file`) и subscription URL (текст/Base64, Xray JSON или поддерживаемый список Clash).
-            См. [config.example.yaml](https://github.com/${{ github.repository }}/blob/main/config.example.yaml) для полного примера конфигурации.
+            Tunnels can be defined as VLESS, VMess, Trojan, Shadowsocks, Hysteria2, or WireGuard share links, a native Xray JSON config (`xray_config_file`), or a subscription URL (text/Base64, Xray JSON, or a supported Clash proxy list).
+            See [config.example.yaml](https://github.com/${{ github.repository }}/blob/main/config.example.yaml) for a complete example.
           files: artifacts/*/xray-health-exporter-*

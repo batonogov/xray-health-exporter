@@ -1,4 +1,4 @@
-# Бинарные файлы программ и плагинов
+# Program and plugin binaries
 *.exe
 *.exe~
 *.dll
@@ -6,30 +6,30 @@
 *.dylib
 xray-health-exporter
 
-# Тестовые бинарники, собранные с помощью `go test -c`
+# Test binaries built with `go test -c`
 *.test
 
-# Профили покрытия кода и другие тестовые артефакты
+# Coverage profiles and other test artifacts
 *.out
 coverage.*
 *.coverprofile
 profile.cov
 
-# Директории зависимостей
+# Dependency directories
 # vendor/
 
-# Файлы Go workspace
+# Go workspace files
 go.work
 go.work.sum
 
-# Конфигурационный файл с секретами (не включать в образ)
+# Config file with secrets (never bake it into the image)
 config.yaml
 
-# Редакторы/IDE
+# Editors and IDEs
 # .idea/
 # .vscode/
 
-# Прочее
+# Everything else that the image does not need
 .dockerignore
 .git
 .github

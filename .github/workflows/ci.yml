@@ -150,6 +150,9 @@ jobs:
       - name: Build binary
         env:
           COMMIT: ${{ github.sha }}
+          CGO_ENABLED: "0"
+          GOOS: linux
+          GOARCH: amd64
         run: |
           mkdir -p artifacts/xray-health-exporter-linux-amd64
           go build -ldflags="-s -w -X main.Version=ci -X main.Commit=${COMMIT}" -o artifacts/xray-health-exporter-linux-amd64/xray-health-exporter-linux-amd64 ./cmd/exporter

@@ -64,6 +64,8 @@ type VLESSConfig struct {
 	Path                 string
 	HeaderType           string
 	Seed                 string
+	WSHeartbeatPeriod    *uint32
+	CipherSuites         string
 	KCPMTU               *uint32
 	KCPTTI               *uint32
 	Extra                json.RawMessage

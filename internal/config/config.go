@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/batonogov/xray-health-exporter/internal/metrics"
+	"github.com/batonogov/xray-health-exporter/internal/safeurl"
 	"gopkg.in/yaml.v3"
 )
 
@@ -252,11 +253,11 @@ func (t *Tunnel) Validate() error {
 		// in the tunnel package at init time.
 		if strings.HasPrefix(t.URL, "vless://") {
 			if _, err := url.Parse(t.URL); err != nil {
-				errs = append(errs, fmt.Errorf("invalid VLESS URL: %v", err))
+				errs = append(errs, fmt.Errorf("invalid VLESS URL: %v", safeurl.ParseError(err)))
 			}
 		} else {
 			if _, err := url.Parse(t.URL); err != nil {
-				errs = append(errs, fmt.Errorf("invalid URL: %v", err))
+				errs = append(errs, fmt.Errorf("invalid URL: %v", safeurl.ParseError(err)))
 			}
 		}
 	}

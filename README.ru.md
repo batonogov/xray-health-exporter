@@ -93,7 +93,7 @@ tunnels:
 # Docker
 docker run --rm \
   -v $(pwd)/config.yaml:/app/config.yaml:ro \
-  -p 9273:9273 \
+  -p 127.0.0.1:9273:9273 \
   ghcr.io/batonogov/xray-health-exporter:latest
 
 # Скачанный бинарник
@@ -102,6 +102,8 @@ CONFIG_FILE=./config.yaml ./xray-health-exporter-linux-amd64
 # Из исходников (требуется Go 1.27+)
 CONFIG_FILE=./config.yaml go run ./cmd/exporter
 ```
+
+Порт публикуется только на loopback: в `/metrics` виден список ваших серверов. Прежде чем открывать его дальше, поставьте reverse proxy или network policy.
 
 ## Метрики
 
@@ -243,10 +245,10 @@ tunnels:
 | Переменная | По умолчанию | Описание |
 |-----------|--------------|----------|
 | `CONFIG_FILE` | `/app/config.yaml` | Путь к YAML конфигурации |
-| `LISTEN_ADDR` | `:9273` | Адрес HTTP сервера |
+| `LISTEN_ADDR` | `:9273` | По умолчанию слушает все интерфейсы. Адрес HTTP сервера |
 | `LOG_FORMAT` | `text` | Формат логов: `text` или `json` |
 | `LOG_LEVEL` | `info` | Уровень логирования: `debug`, `info`, `warn`/`warning`, `error` |
-| `XRAY_LOG_LEVEL` | `warning` | Уровень логов Xray |
+| `XRAY_LOG_LEVEL` | `warning` | Уровень логов встроенного Xray (`debug`, `info`, `warning`, `error`, `none`). Его сообщения идут через логгер экспортера |
 | `DEBUG` | `false` | (Deprecated) Детальный вывод, используйте `LOG_LEVEL=debug` |
 | `LEADER_ELECTION` | `false` | Включить k8s leader election (см. ниже) |
 | `LEADER_ELECTION_NAMESPACE` | namespace pod-а | Namespace для Lease объекта |

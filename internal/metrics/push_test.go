@@ -489,3 +489,13 @@ func TestAmLeader_FailClosed(t *testing.T) {
 		t.Fatalf("amLeader() = true when gauge reset to 0; expected false")
 	}
 }
+
+func TestParsePushURL_HidesPasswordInError(t *testing.T) {
+	_, _, _, err := ParsePushURL("http://metrics:s3cret-password@push.example.com:9091/metrics/job/%zz")
+	if err == nil {
+		t.Fatal("expected an error for an invalid escape")
+	}
+	if strings.Contains(err.Error(), "s3cret-password") {
+		t.Fatalf("error message quotes the push URL password: %v", err)
+	}
+}

@@ -6,6 +6,8 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
+
+	"github.com/batonogov/xray-health-exporter/internal/safeurl"
 	"os"
 	"strings"
 	"time"
@@ -53,7 +55,7 @@ type PushConfig struct {
 func ParsePushURL(rawURL string) (cleanURL, username, password string, err error) {
 	u, parseErr := url.Parse(strings.TrimSpace(rawURL))
 	if parseErr != nil {
-		return "", "", "", fmt.Errorf("invalid push URL: %w", parseErr)
+		return "", "", "", fmt.Errorf("invalid push URL: %w", safeurl.ParseError(parseErr))
 	}
 
 	scheme := strings.ToLower(u.Scheme)

@@ -168,7 +168,7 @@ jobs:
             docker pull ghcr.io/${{ github.repository }}:${{ needs.version.outputs.version }}
             docker run --rm \
               -v $(pwd)/config.yaml:/app/config.yaml:ro \
-              -p 9273:9273 \
+              -p 127.0.0.1:9273:9273 \
               ghcr.io/${{ github.repository }}:${{ needs.version.outputs.version }}
             ```
 

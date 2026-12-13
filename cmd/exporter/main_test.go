@@ -7,8 +7,12 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/batonogov/xray-health-exporter/internal/checker"
+	"github.com/batonogov/xray-health-exporter/internal/tunnel"
 )
 
 func TestHealthEndpoint(t *testing.T) {
@@ -153,5 +157,15 @@ func TestSetupLogger_InfoLevelIsNotReportedUnknown(t *testing.T) {
 	}
 	if !slog.Default().Handler().Enabled(context.Background(), slog.LevelInfo) {
 		t.Error("LOG_LEVEL=info must keep the info level enabled")
+	}
+}
+
+// A config that cannot be loaded must reach the supervisor as a failure, not
+// as a clean exit.
+func TestRunProbingReportsStartupFailure(t *testing.T) {
+	missing := filepath.Join(t.TempDir(), "missing.yaml")
+	err := runProbing(context.Background(), nil, missing, checker.DefaultChecker{}, tunnel.NewPrometheusMetrics())
+	if err == nil {
+		t.Fatal("runProbing returned nil for a missing config file")
 	}
 }

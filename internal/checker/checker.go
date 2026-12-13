@@ -21,6 +21,7 @@ import (
 	"net/http"
 	"net/http/httptrace"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -161,6 +162,31 @@ func PerformCheck(ti *tunnel.TunnelInstance) tunnel.CheckResult {
 	}
 }
 
+// realIPCache holds the public IP resolved for each echo URL by checks that
+// run without a value resolved at startup.
+var realIPCache = struct {
+	sync.Mutex
+	byURL map[string]string
+}{byURL: map[string]string{}}
+
+// sharedRealIP resolves the host's public IP once per echo URL. Callers that
+// arrive during a lookup wait for it instead of repeating the request, so
+// parallel checks in RUN_ONCE mode share one lookup. A failed lookup is not
+// cached.
+func sharedRealIP(ipCheckURL string) (string, error) {
+	realIPCache.Lock()
+	defer realIPCache.Unlock()
+	if realIP, ok := realIPCache.byURL[ipCheckURL]; ok {
+		return realIP, nil
+	}
+	realIP, err := ResolveRealIP(context.Background(), ipCheckURL)
+	if err != nil {
+		return "", err
+	}
+	realIPCache.byURL[ipCheckURL] = realIP
+	return realIP, nil
+}
+
 // checkByIP verifies that traffic is actually routed through the proxy by
 // comparing the IP returned via the proxy against the host's real public IP.
 // The check succeeds if the proxy IP differs from the real IP. If the real IP
@@ -169,7 +195,7 @@ func (dc DefaultChecker) checkByIP(ti *tunnel.TunnelInstance) tunnel.CheckResult
 	realIP := dc.realIP
 	if realIP == "" {
 		var err error
-		realIP, err = ResolveRealIP(context.Background(), ti.IPCheckURL)
+		realIP, err = sharedRealIP(ti.IPCheckURL)
 		if err != nil {
 			return tunnel.CheckResult{Up: false, Err: fmt.Errorf("failed to resolve real IP: %w", err)}
 		}

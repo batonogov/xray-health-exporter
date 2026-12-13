@@ -208,7 +208,7 @@ VLESS URLs follow the current Xray share-link format. Supported transports are `
 **Notes:**
 - At least one tunnel or subscription must be specified
 - Subscription lists support `vless://`, `vmess://`, `trojan://`, `ss://`, `hysteria2://`, `hy2://`, `wireguard://`, and `wg://`; unsupported parameters inside a supported link fail explicitly
-- Entries the exporter cannot monitor (`tuic://`, `masque://`, `tg://`, ...) are skipped, logged as a warning, and counted in `xray_subscription_skipped_servers`; a response without a single supported server is an error
+- Subscription entries are isolated: an unsupported protocol (`tuic://`, `masque://`, `tg://`, ...), a link that does not parse or start, a name that is already taken, or a server above `max_servers` is skipped, logged once per source, and counted in `xray_subscription_skipped_servers` by `reason`. The other servers of that source keep being monitored, and a server whose link stopped working keeps its previous instance. A response without a single usable server is an error. Static `tunnels:` entries still fail the whole reload
 - VMess supports `auto`, `aes-128-gcm`, and `chacha20-poly1305`; `none`, `zero`, and unknown ciphers are rejected. The VMess `type` and `path` fields map to the TCP HTTP header obfuscation and to the mKCP seed and header disguise. Subscription redirects never send `Referer`
 - Sources refresh independently; new subscriptions and interval changes apply without a restart. Failed refreshes retain the last working list in memory; unchanged tunnels keep running
 - Empty or invalid responses never remove servers. Remove a subscription from YAML to remove its servers. RUN_ONCE fails on any subscription error

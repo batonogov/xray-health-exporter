@@ -93,7 +93,7 @@ tunnels:
 # داکر
 docker run --rm \
   -v $(pwd)/config.yaml:/app/config.yaml:ro \
-  -p 9273:9273 \
+  -p 127.0.0.1:9273:9273 \
   ghcr.io/batonogov/xray-health-exporter:latest
 
 # باینری دانلود شده
@@ -102,6 +102,8 @@ CONFIG_FILE=./config.yaml ./xray-health-exporter-linux-amd64
 # از سورس (نیازمند Go 1.27+)
 CONFIG_FILE=./config.yaml go run ./cmd/exporter
 ```
+
+پورت فقط روی loopback منتشر می‌شود: در `/metrics` فهرست سرورهای شما دیده می‌شود. پیش از باز کردن دسترسی بیشتر، یک reverse proxy یا network policy جلوی آن قرار دهید.
 
 The data provided is empty — there is no Markdown fragment to translate.
 
@@ -246,10 +248,10 @@ The data is empty — there is no Markdown fragment provided to translate.
 | متغیر | مقدار پیش‌فرض | توضیح |
 |----------|---------|-------------|
 | `CONFIG_FILE` | `/app/config.yaml` | مسیر پیکربندی YAML |
-| `LISTEN_ADDR` | `:9273` | آدرس سرور HTTP |
+| `LISTEN_ADDR` | `:9273` | به‌طور پیش‌فرض روی همهٔ رابط‌ها گوش می‌دهد. آدرس سرور HTTP |
 | `LOG_FORMAT` | `text` | قالب لاگ: `text` یا `json` |
 | `LOG_LEVEL` | `info` | سطح لاگ: `debug`، `info`، `warn`/`warning`، `error` |
-| `XRAY_LOG_LEVEL` | `warning` | سطح لاگ Xray |
+| `XRAY_LOG_LEVEL` | `warning` | سطح لاگ Xray داخلی (`debug`، `info`، `warning`، `error`، `none`). پیام‌های آن از طریق لاگر خود اکسپورتر ثبت می‌شوند |
 | `DEBUG` | `false` | (منسوخ‌شده) خروجی پرمخاطب، به جای آن از `LOG_LEVEL=debug` استفاده کنید |
 | `LEADER_ELECTION` | `false` | فعال‌سازی leader election در k8s (پایین را ببینید) |
 | `LEADER_ELECTION_NAMESPACE` | pod namespace | Namespace برای شیء Lease |

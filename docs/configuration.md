@@ -7,10 +7,10 @@ Configuration sources, from highest to lowest priority: per-tunnel YAML → YAML
 | Variable | Default | Purpose |
 |---|---|---|
 | `CONFIG_FILE` | `/app/config.yaml` | Path to the YAML config |
-| `LISTEN_ADDR` | `:9273` | HTTP server address |
+| `LISTEN_ADDR` | `:9273` | HTTP server address. The default listens on all interfaces; use `127.0.0.1:9273` to keep `/metrics` local |
 | `LOG_FORMAT` | `text` | `text` or `json` |
 | `LOG_LEVEL` | `info` | `debug` / `info` / `warn` (`warning`) / `error` |
-| `XRAY_LOG_LEVEL` | `warning` | Log level of the embedded Xray |
+| `XRAY_LOG_LEVEL` | `warning` | Log level of the embedded Xray (`debug`, `info`, `warning`, `error`, `none`). Core messages are routed through the exporter's logger and never reach stdout, which `RUN_ONCE` reserves for metrics |
 | `DEBUG` | `false` | Deprecated — use `LOG_LEVEL=debug` |
 | `RUN_ONCE` | `false` | `true` → single check cycle, print metrics to stdout, exit |
 | `CHECK_METHOD` | `http` | Default check method: `http` / `ip` / `download` |

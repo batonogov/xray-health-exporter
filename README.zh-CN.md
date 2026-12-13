@@ -93,7 +93,7 @@ tunnels:
 # Docker
 docker run --rm \
   -v $(pwd)/config.yaml:/app/config.yaml:ro \
-  -p 9273:9273 \
+  -p 127.0.0.1:9273:9273 \
   ghcr.io/batonogov/xray-health-exporter:latest
 
 # 下载的二进制文件
@@ -102,6 +102,8 @@ CONFIG_FILE=./config.yaml ./xray-health-exporter-linux-amd64
 # 从源码构建(需要 Go 1.27+)
 CONFIG_FILE=./config.yaml go run ./cmd/exporter
 ```
+
+端口只发布在 loopback 上：`/metrics` 会列出你的服务器。如需进一步开放，请先在前方加上反向代理或网络策略。
 
 <data>
 
@@ -248,10 +250,10 @@ The data is empty — there is no Markdown fragment to translate.
 | 变量 | 默认值 | 说明 |
 |----------|---------|-------------|
 | `CONFIG_FILE` | `/app/config.yaml` | YAML 配置文件路径 |
-| `LISTEN_ADDR` | `:9273` | HTTP 服务器地址 |
+| `LISTEN_ADDR` | `:9273` | 默认监听所有网卡。HTTP 服务器地址 |
 | `LOG_FORMAT` | `text` | 日志格式：`text` 或 `json` |
 | `LOG_LEVEL` | `info` | 日志级别：`debug`、`info`、`warn`/`warning`、`error` |
-| `XRAY_LOG_LEVEL` | `warning` | Xray 日志级别 |
+| `XRAY_LOG_LEVEL` | `warning` | 内嵌 Xray 的日志级别（`debug`、`info`、`warning`、`error`、`none`）。其日志经导出器自身的 logger 输出 |
 | `DEBUG` | `false` | （已弃用）详细输出，请改用 `LOG_LEVEL=debug` |
 | `LEADER_ELECTION` | `false` | 启用 k8s 领导选举（见下文） |
 | `LEADER_ELECTION_NAMESPACE` | pod 命名空间 | Lease 对象所在的命名空间 |

@@ -93,7 +93,7 @@ See [config.example.yaml](config.example.yaml) for a full example.
 # Docker
 docker run --rm \
   -v $(pwd)/config.yaml:/app/config.yaml:ro \
-  -p 9273:9273 \
+  -p 127.0.0.1:9273:9273 \
   ghcr.io/batonogov/xray-health-exporter:latest
 
 # Downloaded binary
@@ -102,6 +102,8 @@ CONFIG_FILE=./config.yaml ./xray-health-exporter-linux-amd64
 # From source (requires Go 1.27+)
 CONFIG_FILE=./config.yaml go run ./cmd/exporter
 ```
+
+The port is published on loopback only: `/metrics` lists your servers. Put a reverse proxy or a network policy in front of it before exposing it further.
 
 ## Metrics
 
@@ -242,10 +244,10 @@ tunnels:
 | Variable | Default | Description |
 |----------|---------|-------------|
 | `CONFIG_FILE` | `/app/config.yaml` | Path to YAML configuration |
-| `LISTEN_ADDR` | `:9273` | HTTP server address |
+| `LISTEN_ADDR` | `:9273` | Listens on all interfaces by default. HTTP server address |
 | `LOG_FORMAT` | `text` | Log format: `text` or `json` |
 | `LOG_LEVEL` | `info` | Log level: `debug`, `info`, `warn`/`warning`, `error` |
-| `XRAY_LOG_LEVEL` | `warning` | Xray log level |
+| `XRAY_LOG_LEVEL` | `warning` | Log level of the embedded Xray (`debug`, `info`, `warning`, `error`, `none`). Its messages go through the exporter's logger |
 | `DEBUG` | `false` | (Deprecated) Verbose output, use `LOG_LEVEL=debug` instead |
 | `LEADER_ELECTION` | `false` | Enable k8s leader election (see below) |
 | `LEADER_ELECTION_NAMESPACE` | pod namespace | Namespace for the Lease object |

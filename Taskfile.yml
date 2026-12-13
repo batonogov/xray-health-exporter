@@ -94,4 +94,4 @@ tasks:
     desc: Run the Docker container
     deps: [docker-build]
     cmds:
-      - docker run --rm -v $(pwd)/config.yaml:/app/config.yaml:ro -p 9273:9273 xray-health-exporter
+      - docker run --rm -v $(pwd)/config.yaml:/app/config.yaml:ro -p 127.0.0.1:9273:9273 xray-health-exporter

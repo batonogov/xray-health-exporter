@@ -233,6 +233,11 @@ func ClassifyError(err error) string {
 		return "timeout"
 	}
 
+	// Rejected HTTP status codes
+	if strings.Contains(msg, "bad status") {
+		return "bad_status"
+	}
+
 	// TLS errors
 	if strings.Contains(msg, "tls:") || strings.Contains(msg, "TLS:") ||
 		strings.Contains(msg, "certificate") || strings.Contains(msg, "x509:") ||

@@ -58,6 +58,7 @@ Applied to every tunnel unless the tunnel overrides the field.
 | `timeout` | no | `30s` | Positive request timeout |
 | `format` | no | `auto` | `auto`, `text`, `xray`, or `clash` |
 | `user_agent` | no | Go HTTP client default | Override User-Agent for provider compatibility |
+| `max_servers` | no | `500` | Maximum number of servers taken from one response; the rest are skipped with reason `limit` |
 | `headers` | no | — | Map of request headers, including provider authentication |
 
 Supported response formats:
@@ -78,7 +79,7 @@ The watcher applies new sources and changed intervals without a restart. Unchang
 
 #### Upgrade behavior
 
-Entries with a share-link protocol the exporter cannot convert are skipped instead of rejecting the whole response. They are logged as a warning and counted in `xray_subscription_skipped_servers` for the accepted response, so a mixed list stays monitored and the gap stays visible. A response without a single supported server is still an error. A failed initial source with no accepted cache blocks startup; failed refreshes retain accepted state in memory. Use explicit, unique source names to keep metric identities stable when reordering subscriptions.
+Subscription entries are isolated. A response is third-party input, so an entry the exporter cannot use is skipped instead of failing the response or the reload: an unsupported protocol or Clash option, a link that does not parse or start, a name that is already taken by a static tunnel or an earlier source, or a server above `max_servers`. Each skip is logged once per source with the server names and counted in `xray_subscription_skipped_servers` by `reason` (`unsupported`, `invalid`, `duplicate`, `limit`, `start`). A server whose link stopped working keeps its previous Xray instance until a working link replaces it or the entry disappears. Provider-supplied names are cut to 128 characters; an overlong name in a static tunnel is rejected. A response without a single usable server is still an error. Static `tunnels:` entries are the operator's own input and keep failing the whole reload. A failed initial source with no accepted cache blocks startup; failed refreshes retain accepted state in memory. Use explicit, unique source names to keep metric identities stable when reordering subscriptions.
 
 #### VLESS URL compatibility
 

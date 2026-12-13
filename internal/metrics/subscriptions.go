@@ -7,6 +7,24 @@ import (
 	"github.com/prometheus/client_golang/prometheus"
 )
 
+// Reasons a subscription entry can be skipped for. They are the values of the
+// reason label of xray_subscription_skipped_servers.
+const (
+	// SkipUnsupported: a protocol or option the exporter cannot convert.
+	SkipUnsupported = "unsupported"
+	// SkipInvalid: the entry does not parse, validate or build.
+	SkipInvalid = "invalid"
+	// SkipDuplicate: its name is already taken by another tunnel.
+	SkipDuplicate = "duplicate"
+	// SkipLimit: it is above max_servers.
+	SkipLimit = "limit"
+	// SkipStart: Xray failed to start the tunnel.
+	SkipStart = "start"
+)
+
+// SubscriptionSkipReasons lists every value the reason label can take.
+var SubscriptionSkipReasons = []string{SkipUnsupported, SkipInvalid, SkipDuplicate, SkipLimit, SkipStart}
+
 var (
 	SubscriptionUp = prometheus.NewGaugeVec(prometheus.GaugeOpts{
 		Name: "xray_subscription_up", Help: "Whether the last subscription refresh succeeded",
@@ -21,8 +39,8 @@ var (
 		Name: "xray_subscription_refresh_errors_total", Help: "Failed subscription refresh attempts",
 	}, []string{"name"})
 	SubscriptionSkipped = prometheus.NewGaugeVec(prometheus.GaugeOpts{
-		Name: "xray_subscription_skipped_servers", Help: "Servers in the accepted subscription response that use a share-link protocol the exporter cannot monitor",
-	}, []string{"name"})
+		Name: "xray_subscription_skipped_servers", Help: "Subscription entries the exporter does not monitor, by reason",
+	}, []string{"name", "reason"})
 	subscriptionMu    sync.Mutex
 	subscriptionNames = make(map[string]struct{})
 )
@@ -54,10 +72,14 @@ func UpdateSubscriptionStatus(name string, up bool, lastSuccess time.Time, accep
 
 // SetSubscriptionSkipped publishes how many entries of the accepted response
 // the exporter cannot monitor.
-func SetSubscriptionSkipped(name string, skipped int) {
+// SetSubscriptionSkipped publishes how many entries of the accepted response
+// the exporter does not monitor, per reason.
+func SetSubscriptionSkipped(name string, skipped map[string]int) {
 	subscriptionMu.Lock()
 	defer subscriptionMu.Unlock()
-	SubscriptionSkipped.WithLabelValues(name).Set(float64(skipped))
+	for _, reason := range SubscriptionSkipReasons {
+		SubscriptionSkipped.WithLabelValues(name, reason).Set(float64(skipped[reason]))
+	}
 }
 
 // IncSubscriptionRefreshErrors records one failed request or newly rejected
@@ -85,7 +107,9 @@ func CleanupSubscriptionMetrics(activeNames []string) {
 		SubscriptionLastSuccess.DeleteLabelValues(name)
 		SubscriptionServers.DeleteLabelValues(name)
 		SubscriptionRefreshErrors.DeleteLabelValues(name)
-		SubscriptionSkipped.DeleteLabelValues(name)
+		for _, reason := range SubscriptionSkipReasons {
+			SubscriptionSkipped.DeleteLabelValues(name, reason)
+		}
 		delete(subscriptionNames, name)
 	}
 }

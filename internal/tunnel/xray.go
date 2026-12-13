@@ -553,32 +553,50 @@ func appendUDPMask(masks map[string]interface{}, mask map[string]interface{}) {
 }
 
 // StartXray parses the JSON config and starts an Xray core instance.
+// StartXray parses the JSON config and starts an Xray core instance. A panic
+// inside the core becomes an error, so a third-party config cannot take the
+// exporter down.
 func StartXray(configJSON []byte) (*core.Instance, error) {
-	var config conf.Config
-	if err := json.Unmarshal(configJSON, &config); err != nil {
-		return nil, fmt.Errorf("failed to parse config: %v", err)
-	}
+	return startGuarded(func() (*core.Instance, error) {
+		var config conf.Config
+		if err := json.Unmarshal(configJSON, &config); err != nil {
+			return nil, fmt.Errorf("failed to parse config: %v", err)
+		}
 
-	// The core replaces its global log handler while an instance is created,
-	// so the handler is installed around that call as well.
-	clog.RegisterHandler(xrayLogHandler{})
+		// The core replaces its global log handler while an instance is created,
+		// so the handler is installed around that call as well.
+		clog.RegisterHandler(xrayLogHandler{})
 
-	pbConfig, err := config.Build()
-	if err != nil {
-		return nil, fmt.Errorf("failed to build config: %v", err)
-	}
+		pbConfig, err := config.Build()
+		if err != nil {
+			return nil, fmt.Errorf("failed to build config: %v", err)
+		}
 
-	instance, err := core.New(pbConfig)
-	if err != nil {
-		return nil, fmt.Errorf("failed to create xray instance: %v", err)
-	}
-	clog.RegisterHandler(xrayLogHandler{})
+		instance, err := core.New(pbConfig)
+		if err != nil {
+			return nil, fmt.Errorf("failed to create xray instance: %v", err)
+		}
+		clog.RegisterHandler(xrayLogHandler{})
 
-	if err := instance.Start(); err != nil {
-		return nil, fmt.Errorf("failed to start xray: %v", err)
-	}
+		if err := instance.Start(); err != nil {
+			instance.Close()
+			return nil, fmt.Errorf("failed to start xray: %v", err)
+		}
 
-	return instance, nil
+		return instance, nil
+	})
+}
+
+// startGuarded turns a panic inside the core into an error and never returns a
+// half-started instance.
+func startGuarded(run func() (*core.Instance, error)) (instance *core.Instance, err error) {
+	defer func() {
+		if problem := recover(); problem != nil {
+			instance = nil
+			err = fmt.Errorf("xray panicked: %v", problem)
+		}
+	}()
+	return run()
 }
 
 // LoadXrayConfigFile reads a native Xray JSON config file, injects a SOCKS5

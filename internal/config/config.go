@@ -16,6 +16,7 @@ import (
 	"github.com/batonogov/xray-health-exporter/internal/metrics"
 	"github.com/batonogov/xray-health-exporter/internal/safeurl"
 	"gopkg.in/yaml.v3"
+	"unicode/utf8"
 )
 
 // Default application-level configuration values.
@@ -54,7 +55,17 @@ type Subscription struct {
 	UserAgent      string            `yaml:"user_agent"`
 	Timeout        string            `yaml:"timeout"`
 	Format         string            `yaml:"format"`
+	MaxServers     int               `yaml:"max_servers"`
 }
+
+// Limits that keep one provider from exhausting exporter resources: every
+// subscription entry becomes an Xray instance, a SOCKS port and metric labels.
+const (
+	// DefaultMaxSubscriptionServers is used when a source sets no max_servers.
+	DefaultMaxSubscriptionServers = 500
+	// MaxTunnelNameRunes bounds a tunnel name, which becomes a metric label.
+	MaxTunnelNameRunes = 128
+)
 
 // Tunnel describes a single tunnel configuration.
 type Tunnel struct {
@@ -241,6 +252,9 @@ func (t *Tunnel) Validate() error {
 	hasURL := t.URL != ""
 	hasXrayConfig := t.XrayConfigFile != "" || len(t.XrayConfigJSON) != 0
 
+	if utf8.RuneCountInString(t.Name) > MaxTunnelNameRunes {
+		errs = append(errs, fmt.Errorf("name must be at most %d characters", MaxTunnelNameRunes))
+	}
 	if hasURL && hasXrayConfig {
 		errs = append(errs, fmt.Errorf("url and xray_config_file are mutually exclusive"))
 	}
@@ -271,8 +285,8 @@ func (t *Tunnel) Validate() error {
 		if t.XrayConfigFile != "" {
 			errs = append(errs, errors.New("xray_config_file and inline Xray config are mutually exclusive"))
 		}
-		if _, err := parseXraySubscription(t.XrayConfigJSON); err != nil {
-			errs = append(errs, err)
+		if inline, err := parseXraySubscription(t.XrayConfigJSON); err != nil || len(inline.Tunnels) != 1 || len(inline.Skipped) != 0 {
+			errs = append(errs, errors.New("invalid inline Xray config"))
 		}
 	}
 

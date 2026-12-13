@@ -38,7 +38,7 @@ func TestSubscriptionSkippedServersPublished(t *testing.T) {
 	if got := testutil.ToFloat64(metrics.SubscriptionServers.WithLabelValues("mixed")); got != 1 {
 		t.Errorf("xray_subscription_servers = %v, want 1", got)
 	}
-	if got := testutil.ToFloat64(metrics.SubscriptionSkipped.WithLabelValues("mixed")); got != 2 {
-		t.Errorf("xray_subscription_skipped_servers = %v, want 2", got)
+	if got := testutil.ToFloat64(metrics.SubscriptionSkipped.WithLabelValues("mixed", metrics.SkipUnsupported)); got != 2 {
+		t.Errorf("xray_subscription_skipped_servers{reason=unsupported} = %v, want 2", got)
 	}
 }

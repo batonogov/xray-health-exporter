@@ -23,6 +23,7 @@ subscriptions:
     update_interval: "1h"
     timeout: "30s"
     format: "auto"
+    # max_servers: 500    # entries above the limit are skipped, not loaded
     # user_agent: "compatible-client"
     # headers:
     #   Authorization: "Bearer replace-me"

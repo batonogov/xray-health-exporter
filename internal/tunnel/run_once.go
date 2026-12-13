@@ -36,12 +36,23 @@ func RunOnce(configFile string, checker HealthChecker, mu MetricsUpdater, w io.W
 	if err != nil {
 		return false, fmt.Errorf("failed to load config: %w", err)
 	}
-
-	subTunnels, err := config.ResolveSubscriptionsContext(context.Background(), cfg)
-	if err != nil {
-		return false, fmt.Errorf("failed to resolve subscriptions: %w", err)
+	static := len(cfg.Tunnels)
+	seen := make(map[string]bool, static)
+	for _, tunnel := range cfg.Tunnels {
+		seen[tunnel.Name] = true
 	}
-	cfg.Tunnels = append(cfg.Tunnels, subTunnels...)
+	skips := make(map[string]map[string]int)
+	rejected := make(map[string][]string)
+	for i, sub := range cfg.Subscriptions {
+		result, err := config.FetchSubscriptionResult(context.Background(), sub)
+		if err != nil {
+			return false, fmt.Errorf("failed to resolve subscriptions: subscription %d: %w", i+1, err)
+		}
+		name := subscriptionName(sub, i)
+		addSkips(skips, name, result.Skipped)
+		admitSubscriptionTunnels(cfg, result.Tunnels, name, seen, skips, rejected)
+		warnSkipped(name, skips[name], rejected[name])
+	}
 
 	if len(cfg.Tunnels) == 0 {
 		return false, fmt.Errorf("no tunnels to initialize (including subscriptions)")
@@ -51,7 +62,7 @@ func RunOnce(configFile string, checker HealthChecker, mu MetricsUpdater, w io.W
 		return false, fmt.Errorf("config validation failed: %w", err)
 	}
 
-	instances, _, err := createTunnelInstances(cfg, metrics.DefaultSocksPort)
+	instances, _, err := createTunnelInstancesFrom(cfg, metrics.DefaultSocksPort, static)
 	if err != nil {
 		return false, fmt.Errorf("failed to initialize tunnels: %w", err)
 	}

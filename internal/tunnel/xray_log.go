@@ -36,7 +36,13 @@ func (xrayLogHandler) Handle(message clog.Message) {
 	default:
 		level = slog.LevelError
 	}
-	slog.Log(context.Background(), level, "xray: "+fmt.Sprint(general.Content))
+	text := fmt.Sprint(general.Content)
+	// The core announces every instance start at warning level. An exporter with
+	// many tunnels would otherwise log a warning per tunnel.
+	if general.Severity == clog.Severity_Warning && strings.HasSuffix(text, " started") {
+		level = slog.LevelInfo
+	}
+	slog.Log(context.Background(), level, "xray: "+text)
 }
 
 // Severity lets the core skip building messages below the threshold.

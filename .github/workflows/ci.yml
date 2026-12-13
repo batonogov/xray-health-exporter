@@ -122,3 +122,55 @@ jobs:
           push: false
           load: true
           tags: xray-health-exporter:ci
+
+  alert-rules:
+    name: Alert rules
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Validate alerting rules
+        run: docker run --rm -v "$PWD/examples/alerts:/rules:ro" --entrypoint promtool prom/prometheus:v3.17.0 check rules /rules/xray-health-exporter.yml
+
+  release-image:
+    name: Release image
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: "1.27"
+          check-latest: true
+          cache: true
+
+      - name: Build binary
+        env:
+          COMMIT: ${{ github.sha }}
+        run: |
+          mkdir -p artifacts/xray-health-exporter-linux-amd64
+          go build -ldflags="-s -w -X main.Version=ci -X main.Commit=${COMMIT}" -o artifacts/xray-health-exporter-linux-amd64/xray-health-exporter-linux-amd64 ./cmd/exporter
+
+      - name: Build the image the release workflow publishes
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: Dockerfile.release
+          platforms: linux/amd64
+          push: false
+          load: true
+          tags: xray-health-exporter:release-ci
+          build-args: |
+            VERSION=ci
+
+      - name: Smoke test the image
+        run: |
+          docker run --rm xray-health-exporter:release-ci --version
+          docker run --rm --read-only --tmpfs /tmp --cap-drop=ALL --security-opt=no-new-privileges \
+            --entrypoint sh xray-health-exporter:release-ci -c ' \
+              printf "tunnels:\n  - name: t\n    url: \"vless://00000000-0000-0000-0000-000000000000@203.0.113.10:443?type=tcp\"\n" > /tmp/config.yaml && \
+              test "$(stat -c %u /app/xray-health-exporter)" = 0 && \
+              ./xray-health-exporter --check-config -config /tmp/config.yaml'

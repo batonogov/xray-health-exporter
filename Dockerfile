@@ -29,4 +29,4 @@ USER xray
 
 EXPOSE 9273
 
-CMD ["./xray-health-exporter"]
+ENTRYPOINT ["./xray-health-exporter"]

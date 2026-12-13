@@ -57,7 +57,7 @@ tunnels:
   - name: "XHTTP Server"
     url: "vless://your-uuid@example6.com:443?type=xhttp&security=reality&pbk=your-public-key&sni=example.com&fp=chrome&path=%2Fapi&mode=stream-up&extra=%7B%22xPaddingBytes%22%3A%22100-1000%22%7D"
 
-  # gRPC + TLS; serviceName is required for gRPC
+  # gRPC + TLS; serviceName has to match the gRPC service name of the server
   - name: "gRPC Server"
     url: "vless://your-uuid@example7.com:443?type=grpc&security=tls&sni=example7.com&fp=chrome&serviceName=grpc-service&authority=example7.com"
 

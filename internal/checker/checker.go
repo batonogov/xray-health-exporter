@@ -20,6 +20,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptrace"
+	"net/netip"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -232,9 +233,21 @@ func (dc DefaultChecker) checkByIP(ti *tunnel.TunnelInstance) tunnel.CheckResult
 		return tunnel.CheckResult{Up: false, Err: err}
 	}
 
-	proxyIP := strings.TrimSpace(string(body))
+	proxyIP, err := netip.ParseAddr(strings.TrimSpace(string(body)))
+	if err != nil {
+		return tunnel.CheckResult{
+			Up:         false,
+			HTTPStatus: resp.StatusCode,
+			Err:        fmt.Errorf("ip check returned %q, not an IP address", strings.TrimSpace(string(body))),
+		}
+	}
+	realAddr, err := netip.ParseAddr(realIP)
+	if err != nil {
+		return tunnel.CheckResult{Up: false, Err: fmt.Errorf("resolved real IP %q is not an IP address", realIP)}
+	}
 
-	if proxyIP == realIP {
+	// 4-in-6 spellings of one address must not pass as a different exit.
+	if proxyIP.Unmap() == realAddr.Unmap() {
 		return tunnel.CheckResult{
 			Up:         false,
 			HTTPStatus: resp.StatusCode,
@@ -325,7 +338,11 @@ func ResolveRealIP(ctx context.Context, ipCheckURL string) (string, error) {
 		return "", err
 	}
 
-	return strings.TrimSpace(string(body)), nil
+	ip := strings.TrimSpace(string(body))
+	if _, err := netip.ParseAddr(ip); err != nil {
+		return "", fmt.Errorf("IP-echo service returned %q, not an IP address", ip)
+	}
+	return ip, nil
 }
 
 // realIPClient builds a client that ignores proxy environment variables: the

@@ -3,6 +3,8 @@ package main
 import (
 	"context"
 	"errors"
+	"flag"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"os"
@@ -19,6 +21,7 @@ import (
 	"github.com/batonogov/xray-health-exporter/internal/leaderelection"
 	"github.com/batonogov/xray-health-exporter/internal/metrics"
 	"github.com/batonogov/xray-health-exporter/internal/tunnel"
+	xraycore "github.com/xtls/xray-core/core"
 )
 
 // Version is set via -ldflags at build time.
@@ -26,6 +29,34 @@ var Version = "dev"
 
 // Commit is set via -ldflags at build time.
 var Commit = "unknown"
+
+// options are the command-line settings. The environment fills what the flags
+// leave unset.
+type options struct {
+	configFile  string
+	showVersion bool
+	checkConfig bool
+}
+
+// parseOptions reads the command line. -config defaults to $CONFIG_FILE and
+// then to the path used inside the container image.
+func parseOptions(args []string, getenv func(string) string) (options, error) {
+	var opts options
+	flags := flag.NewFlagSet("xray-health-exporter", flag.ContinueOnError)
+	flags.StringVar(&opts.configFile, "config", getenv("CONFIG_FILE"), "path to the YAML configuration file")
+	flags.BoolVar(&opts.showVersion, "version", false, "print version information and exit")
+	flags.BoolVar(&opts.checkConfig, "check-config", false, "validate the configuration and every tunnel it produces, then exit")
+	if err := flags.Parse(args); err != nil {
+		return opts, err
+	}
+	if flags.NArg() > 0 {
+		return opts, fmt.Errorf("unexpected argument %q", flags.Arg(0))
+	}
+	if opts.configFile == "" {
+		opts.configFile = config.DefaultConfigFile
+	}
+	return opts, nil
+}
 
 func setupLogger() {
 	levelStr := os.Getenv("LOG_LEVEL")
@@ -70,6 +101,19 @@ func setupLogger() {
 }
 
 func main() {
+	opts, err := parseOptions(os.Args[1:], os.Getenv)
+	if errors.Is(err, flag.ErrHelp) {
+		os.Exit(0)
+	}
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "error:", err)
+		os.Exit(2)
+	}
+	if opts.showVersion {
+		fmt.Printf("xray-health-exporter %s (commit %s, built with %s, xray-core %s)\n", Version, Commit, runtime.Version(), xraycore.Version())
+		os.Exit(0)
+	}
+
 	setupLogger()
 
 	metrics.InitStartTime()
@@ -77,9 +121,14 @@ func main() {
 
 	slog.Info("xray-health-exporter starting", "version", Version)
 
-	configFile := os.Getenv("CONFIG_FILE")
-	if configFile == "" {
-		configFile = config.DefaultConfigFile
+	configFile := opts.configFile
+
+	if opts.checkConfig {
+		if err := tunnel.CheckConfig(configFile, os.Stdout); err != nil {
+			slog.Error("configuration check failed", "error", err)
+			os.Exit(1)
+		}
+		os.Exit(0)
 	}
 
 	// RUN_ONCE mode: load config, check every tunnel once, print metrics to
@@ -106,9 +155,9 @@ func main() {
 		listenAddr = config.DefaultListenAddr
 	}
 
-	lec, err := leaderelection.ReadLeaderElectionConfig()
-	if err != nil {
-		slog.Error("invalid leader election config", "error", err)
+	lec, err2 := leaderelection.ReadLeaderElectionConfig()
+	if err2 != nil {
+		slog.Error("invalid leader election config", "error", err2)
 		os.Exit(1)
 	}
 

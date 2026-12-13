@@ -32,30 +32,9 @@ import (
 //     for CI, scripts, and debugging. It always runs regardless of leader
 //     election configuration.
 func RunOnce(configFile string, checker HealthChecker, mu MetricsUpdater, w io.Writer) (bool, error) {
-	cfg, err := config.LoadConfig(configFile)
+	cfg, static, _, skips, rejected, err := loadCandidate(configFile)
 	if err != nil {
-		return false, fmt.Errorf("failed to load config: %w", err)
-	}
-	static := len(cfg.Tunnels)
-	seen := make(map[string]bool, static)
-	for _, tunnel := range cfg.Tunnels {
-		seen[tunnel.Name] = true
-	}
-	skips := make(map[string]map[string]int)
-	rejected := make(map[string][]string)
-	for i, sub := range cfg.Subscriptions {
-		result, err := config.FetchSubscriptionResult(context.Background(), sub)
-		if err != nil {
-			return false, fmt.Errorf("failed to resolve subscriptions: subscription %d: %w", i+1, err)
-		}
-		name := subscriptionName(sub, i)
-		addSkips(skips, name, result.Skipped)
-		admitSubscriptionTunnels(cfg, result.Tunnels, name, seen, skips, rejected)
-		warnSkipped(name, skips[name], rejected[name])
-	}
-
-	if len(cfg.Tunnels) == 0 {
-		return false, fmt.Errorf("no tunnels to initialize (including subscriptions)")
+		return false, err
 	}
 
 	if err := config.ValidateTunnels(cfg); err != nil {
@@ -67,6 +46,7 @@ func RunOnce(configFile string, checker HealthChecker, mu MetricsUpdater, w io.W
 		return false, fmt.Errorf("failed to initialize tunnels: %w", err)
 	}
 	defer StopTunnels(instances)
+	warnSkippedSources(skips, rejected)
 
 	metrics.SetTunnelsConfigured(len(instances))
 
@@ -109,6 +89,46 @@ func RunOnce(configFile string, checker HealthChecker, mu MetricsUpdater, w io.W
 	}
 
 	return allUp.Load(), nil
+}
+
+// loadCandidate loads the YAML and a fresh copy of every subscription and
+// applies the same admission rules as the daemon: static tunnels stay
+// fail-fast, unusable subscription entries are skipped and counted. It
+// returns the candidate, the number of static tunnels, the subscription
+// source of every appended entry, and the skips and rejected names per
+// source.
+func loadCandidate(configFile string) (cfg *config.Config, static int, origin []string, skips map[string]map[string]int, rejected map[string][]string, err error) {
+	cfg, err = config.LoadConfig(configFile)
+	if err != nil {
+		return nil, 0, nil, nil, nil, fmt.Errorf("failed to load config: %w", err)
+	}
+	static = len(cfg.Tunnels)
+	origin = make([]string, static)
+	seen := make(map[string]bool, static)
+	for _, tunnel := range cfg.Tunnels {
+		seen[tunnel.Name] = true
+	}
+	skips = make(map[string]map[string]int)
+	rejected = make(map[string][]string)
+	for i, sub := range cfg.Subscriptions {
+		result, err := config.FetchSubscriptionResult(context.Background(), sub)
+		if err != nil {
+			return nil, 0, nil, nil, nil, fmt.Errorf("failed to resolve subscriptions: subscription %d: %w", i+1, err)
+		}
+		name := subscriptionName(sub, i)
+		addSkips(skips, name, result.Skipped)
+		origin = append(origin, admitSubscriptionTunnels(cfg, result.Tunnels, name, seen, skips, rejected)...)
+	}
+	if len(cfg.Tunnels) == 0 {
+		return nil, 0, nil, nil, nil, fmt.Errorf("no tunnels to initialize (including subscriptions)")
+	}
+	return cfg, static, origin, skips, rejected, nil
+}
+
+func warnSkippedSources(skips map[string]map[string]int, rejected map[string][]string) {
+	for source, counts := range skips {
+		warnSkipped(source, counts, rejected[source])
+	}
 }
 
 // encodeMetrics gathers all registered metric families from the default

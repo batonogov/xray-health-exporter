@@ -8,7 +8,6 @@ import (
 	"time"
 
 	"github.com/batonogov/xray-health-exporter/internal/metrics"
-	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/testutil"
 )
 
@@ -50,9 +49,7 @@ func TestRunTunnelCheckerCountsEveryFailedCheck(t *testing.T) {
 	if calls < 4 {
 		t.Fatalf("only %d checks ran", calls)
 	}
-	counter := metrics.TunnelErrorTotal.MustCurryWith(prometheus.Labels{
-		"name": name, "server": "127.0.0.1:1", "security": "none", "sni": "", "reason": "unknown",
-	})
+	counter := metrics.TunnelErrorTotal.WithLabelValues(name, "127.0.0.1:1", "none", "", "unknown")
 	if counted := testutil.ToFloat64(counter); counted != float64(calls) {
 		t.Fatalf("xray_tunnel_error_total = %v after %d failed checks", counted, calls)
 	}

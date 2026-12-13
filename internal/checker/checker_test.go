@@ -1226,3 +1226,50 @@ func TestCheckByIPSharesRealIPLookup(t *testing.T) {
 		t.Fatalf("real IP looked up %d times for 8 parallel checks", got)
 	}
 }
+
+func checkByIPThroughMockProxy(t *testing.T, body string) tunnel.CheckResult {
+	t.Helper()
+	listener, socksPort := startMockSOCKS(t, func(c net.Conn) {
+		c.Write([]byte{5, 0, 0, 1, 0, 0, 0, 0, 0, 0})
+		buf := make([]byte, 4096)
+		c.Read(buf)
+		fmt.Fprintf(c, "HTTP/1.1 200 OK\r\nContent-Length: %d\r\n\r\n%s", len(body), body)
+	})
+	defer listener.Close()
+	ti := &tunnel.TunnelInstance{
+		Name:          "ip-body",
+		SocksPort:     socksPort,
+		CheckMethod:   "ip",
+		IPCheckURL:    "http://ip.example.com",
+		CheckTimeout:  5 * time.Second,
+		CheckInterval: 30 * time.Second,
+	}
+	time.Sleep(100 * time.Millisecond)
+	return NewDefaultChecker("192.168.1.1").Check(ti)
+}
+
+// A body that is not an IP address used to pass as "a different exit".
+func TestCheckByIP_RejectsNonIPBody(t *testing.T) {
+	result := checkByIPThroughMockProxy(t, "<html>login page</html>")
+	if result.Up || result.Err == nil || !strings.Contains(result.Err.Error(), "not an IP address") {
+		t.Fatalf("got up=%v err=%v, want a non-IP body to fail", result.Up, result.Err)
+	}
+}
+
+// The 4-in-6 spelling of the host's own address is not a different exit.
+func TestCheckByIP_FourInSixIsTheSameAddress(t *testing.T) {
+	result := checkByIPThroughMockProxy(t, "::ffff:192.168.1.1")
+	if result.Up || result.Err == nil || !strings.Contains(result.Err.Error(), "matches real IP") {
+		t.Fatalf("got up=%v err=%v, want the mapped address to count as the real IP", result.Up, result.Err)
+	}
+}
+
+func TestResolveRealIP_RejectsNonIPBody(t *testing.T) {
+	echo := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Write([]byte("not an ip"))
+	}))
+	defer echo.Close()
+	if _, err := ResolveRealIP(context.Background(), echo.URL); err == nil || !strings.Contains(err.Error(), "not an IP address") {
+		t.Fatalf("got %v, want a non-IP echo body to be rejected", err)
+	}
+}

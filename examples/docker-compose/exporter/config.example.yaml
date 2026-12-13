@@ -1,0 +1,21 @@
+# Put your tunnels here, then start the stack:
+#
+#   cp config.example.yaml config.yaml
+#   docker compose -f ../docker-compose.yml up -d --build
+#
+# The example below points at a documentation address and will show as DOWN.
+
+defaults:
+  check_url: "https://www.google.com"
+  check_interval: "30s"
+  check_timeout: "30s"
+
+tunnels:
+  - name: "Example (replace me)"
+    url: "vless://00000000-0000-0000-0000-000000000000@203.0.113.10:443?type=tcp&security=reality&pbk=eHJheS1oZWFsdGgtZXhwb3J0ZXItZXhhbXBsZS1wdWI&sni=example.com"
+
+  # Subscriptions work too. Entries the exporter cannot use are skipped and
+  # counted in xray_subscription_skipped_servers.
+  # subscriptions:
+  #   - name: "my-provider"
+  #     url: "https://provider.example.com/subscribe?token=replace-me"

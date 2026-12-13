@@ -1,0 +1,61 @@
+# Alerting rules for xray-health-exporter.
+#
+# prometheus.yml:
+#   rule_files:
+#     - /etc/prometheus/rules/*.yml
+#
+# Validate after editing:
+#   promtool check rules examples/alerts/xray-health-exporter.yml
+groups:
+  - name: xray-health-exporter
+    rules:
+      - alert: XrayTunnelDown
+        expr: xray_tunnel_up == 0
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Tunnel {{ $labels.name }} is down"
+          description: "Tunnel {{ $labels.name }} ({{ $labels.server }}, {{ $labels.security }}) has been down for more than 5 minutes."
+
+      - alert: XrayHighLatency
+        expr: xray_tunnel_latency_seconds > 2
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "High latency on {{ $labels.name }}"
+          description: "Tunnel {{ $labels.name }} has a time to first byte above 2s, now {{ $value | humanizeDuration }}, for 10 minutes."
+
+      # A subscription that cannot be fetched keeps its last accepted servers
+      # running, so this is about missing updates, not about the servers.
+      - alert: XraySubscriptionFailing
+        expr: xray_subscription_up == 0
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Subscription {{ $labels.name }} has no fresh data"
+          description: "The latest refresh of subscription {{ $labels.name }} failed, or it never returned a usable response."
+
+      # Informational: the exporter log names the skipped servers.
+      - alert: XraySubscriptionSkippedServers
+        expr: xray_subscription_skipped_servers > 0
+        for: 1h
+        labels:
+          severity: info
+        annotations:
+          summary: "Subscription {{ $labels.name }}: {{ $value }} servers are not monitored ({{ $labels.reason }})"
+          description: "Subscription {{ $labels.name }} has {{ $value }} entries skipped with reason {{ $labels.reason }}. The exporter log names them."
+
+      # Every replica publishes this gauge from its first scrape, followers
+      # under leader election included, so it only disappears when no exporter
+      # is scraped at all.
+      - alert: XrayExporterAbsent
+        expr: absent(xray_exporter_tunnels_configured)
+        for: 10m
+        labels:
+          severity: critical
+        annotations:
+          summary: "xray-health-exporter is not scraped"
+          description: "No xray_exporter_tunnels_configured series for 10 minutes: the exporter is down or its scrape job is misconfigured."

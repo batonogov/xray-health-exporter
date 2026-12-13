@@ -1,5 +1,23 @@
 # Changelog
 
+## [1.9.0](https://github.com/batonogov/xray-health-exporter/compare/v1.8.5...v1.9.0) (2026-12-13)
+
+
+### Features
+
+* accept Remnawave share links ([#202](https://github.com/batonogov/xray-health-exporter/issues/202)) ([5e7e8a3](https://github.com/batonogov/xray-health-exporter/commit/5e7e8a357e89974c338567f1d738b94bbacaf434))
+* add --version and --check-config, log state transitions ([#207](https://github.com/batonogov/xray-health-exporter/issues/207)) ([e53bb57](https://github.com/batonogov/xray-health-exporter/commit/e53bb571ea7e539fffc77b8a7a0e2d51ae3bd364))
+* isolate broken subscription entries ([#206](https://github.com/batonogov/xray-health-exporter/issues/206)) ([81326b9](https://github.com/batonogov/xray-health-exporter/commit/81326b9bc25dbf1b31af769ee136c6a31d20cab9))
+* support modern Xray share links ([#200](https://github.com/batonogov/xray-health-exporter/issues/200)) ([d6f26d5](https://github.com/batonogov/xray-health-exporter/commit/d6f26d5146ec64c274bfc1ad7a7c0950fffb8953))
+
+
+### Bug Fixes
+
+* count every failed check and exit non-zero when probing stops ([#204](https://github.com/batonogov/xray-health-exporter/issues/204)) ([af0461b](https://github.com/batonogov/xray-health-exporter/commit/af0461bb6b4ca1139fdaf2d626d770da9a6741b7))
+* **deps:** update Go modules with known vulnerabilities ([#197](https://github.com/batonogov/xray-health-exporter/issues/197)) ([b91818e](https://github.com/batonogov/xray-health-exporter/commit/b91818e54f60fba49405d07ac2b011fa11acf480))
+* harden runtime handling and add CI quality gates ([#199](https://github.com/batonogov/xray-health-exporter/issues/199)) ([4470b3e](https://github.com/batonogov/xray-health-exporter/commit/4470b3ef7f079b4e7882fe241789f7b3fc67c448))
+* keep credentials and core logs out of stdout and errors ([#205](https://github.com/batonogov/xray-health-exporter/issues/205)) ([2174d67](https://github.com/batonogov/xray-health-exporter/commit/2174d67a19e7418d6749f947b76fe5287031f1ce))
+
 ## [1.8.5](https://github.com/batonogov/xray-health-exporter/compare/v1.8.4...v1.8.5) (2026-12-11)
 
 

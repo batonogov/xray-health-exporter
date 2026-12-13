@@ -450,7 +450,8 @@ task build
 
 **Automated testing in Pull Requests:**
 - All tests run on every PR
-- Code coverage check (minimum 75%)
+- Code coverage check (minimum 80%)
+- Linting (`golangci-lint`) and `govulncheck`
 - Code formatting check
 - Build check
 - Automatic comment with results in PR

@@ -31,7 +31,7 @@ task run            # go run ./cmd/exporter
 task docker-build
 ```
 
-GitHub Actions additionally enforces the 75% coverage threshold and builds the Docker image; `task ci-test` does not.
+GitHub Actions additionally enforces the 80% coverage threshold, runs `golangci-lint` and `govulncheck`, and builds the Docker image; `task ci-test` does not.
 
 Run a single test:
 
@@ -44,7 +44,8 @@ Local run: `CONFIG_FILE=./config.yaml go run ./cmd/exporter` (listens on `:9273`
 ## Conventions
 
 - **Go formatting**: `gofmt -s` is enforced in CI; unformatted code fails the build.
-- **Coverage gate**: CI requires **≥ 75%** total coverage (`THRESHOLD=75` in `.github/workflows/test.yml`).
+- **Coverage gate**: CI requires **≥ 80%** total coverage (`THRESHOLD=80` in `.github/workflows/test.yml`).
+- **Linting**: `golangci-lint` (`.golangci.yml`) runs in CI; use `task lint` locally.
 - **Tests**: write/extend tests for code you change, even if not asked. Tests live next to source (`*_test.go`).
 - **Conventional commits**: the repo uses release-please (`release-type: go`). Commit types `docs`/`ci`/`test`/`style`/`build` are hidden from the CHANGELOG.
 - **Versioning**: version + commit are injected via `-ldflags="-X main.Version=... -X main.Commit=..."` (see `task build`).

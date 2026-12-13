@@ -667,9 +667,9 @@ func TestReloadConfig_NoTunnelsAfterResolve(t *testing.T) {
 	tmpDir := t.TempDir()
 	configFile := filepath.Join(tmpDir, "config.yaml")
 
-	cfg := fmt.Sprintf(`subscriptions:
+	cfg := `subscriptions:
   - url: "http://127.0.0.1:1/fail"
-    update_interval: "1h"`)
+    update_interval: "1h"`
 
 	if err := os.WriteFile(configFile, []byte(cfg), 0644); err != nil {
 		t.Fatalf("failed to create config: %v", err)

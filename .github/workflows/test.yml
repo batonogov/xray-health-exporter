@@ -1,6 +1,8 @@
 name: 🧪 Тестирование
 
 on:
+  schedule:
+    - cron: "0 6 * * 1"
   pull_request:
     branches:
       - main
@@ -8,6 +10,10 @@ on:
   push:
     branches:
       - main
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
 
 jobs:
   test:
@@ -21,8 +27,6 @@ jobs:
     steps:
       - name: 📥 Checkout кода
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: 0
 
       - name: 🔧 Установка Go
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
@@ -41,6 +45,11 @@ jobs:
             exit 1
           fi
           echo "✅ Код отформатирован правильно"
+
+      - name: 🔬 Линтинг
+        uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9.3.0
+        with:
+          version: v2.16.0
 
       - name: 🏗️ Проверка сборки
         run: |
@@ -65,7 +74,7 @@ jobs:
           echo "📊 Общее покрытие: $COVERAGE%"
 
           # Проверка минимального порога
-          THRESHOLD=75
+          THRESHOLD=80
           if (( $(echo "$COVERAGE < $THRESHOLD" | bc -l) )); then
             echo "❌ Покрытие ($COVERAGE%) ниже минимального порога ($THRESHOLD%)"
             exit 1
@@ -80,7 +89,7 @@ jobs:
           echo "### ✅ Результаты тестов" >> coverage_report.md
           echo "" >> coverage_report.md
           echo "- **Общее покрытие:** ${{ steps.coverage.outputs.coverage }}%" >> coverage_report.md
-          echo "- **Минимальный порог:** 75%" >> coverage_report.md
+          echo "- **Минимальный порог:** 80%" >> coverage_report.md
           echo "- **Статус:** 🟢 Пройдено" >> coverage_report.md
           echo "" >> coverage_report.md
           echo "### 📋 Покрытие по функциям" >> coverage_report.md
@@ -174,3 +183,21 @@ jobs:
           echo "- **Сборка:** ✅ Успешно" >> $GITHUB_STEP_SUMMARY
           echo "- **Docker:** ✅ Образ собран" >> $GITHUB_STEP_SUMMARY
           echo "- **Тесты:** ✅ Все тесты пройдены" >> $GITHUB_STEP_SUMMARY
+
+  govulncheck:
+    name: 🔎 govulncheck
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: 📥 Checkout кода
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: 🔧 Установка Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: "1.27"
+          cache: true
+
+      - name: 🔎 Проверка уязвимостей
+        run: go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...

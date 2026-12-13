@@ -43,19 +43,38 @@ func validateSubscription(sub Subscription) error {
 
 // FetchSubscription retains the original URL-only API. New callers should use
 // FetchSubscriptionContext to configure the request and propagate cancellation.
+// FetchResult is the outcome of one subscription fetch.
+type FetchResult struct {
+	Tunnels []Tunnel
+	// Skipped counts entries whose share-link protocol the exporter cannot monitor.
+	Skipped int
+}
+
+// FetchSubscription retains the original URL-only API. New callers should use
+// FetchSubscriptionResult to configure the request and propagate cancellation.
 func FetchSubscription(subURL string) ([]Tunnel, error) {
-	return fetchSubscription(context.Background(), Subscription{URL: subURL}, true)
+	tunnels, err := fetchSubscription(context.Background(), Subscription{URL: subURL}, true)
+	return tunnels, err
 }
 
 // FetchSubscriptionContext retrieves and parses a complete subscription. Empty,
 // malformed, and oversized responses are errors, so callers can retain old state.
+// FetchSubscriptionContext retrieves and parses a complete subscription. Empty,
+// malformed, and oversized responses are errors, so callers can retain old state.
 func FetchSubscriptionContext(ctx context.Context, sub Subscription) ([]Tunnel, error) {
-	return fetchSubscription(ctx, sub, false)
+	tunnels, err := fetchSubscription(ctx, sub, false)
+	return tunnels, err
 }
 
-func fetchSubscription(ctx context.Context, sub Subscription, allowEmpty bool) ([]Tunnel, error) {
+// FetchSubscriptionResult retrieves and parses a complete subscription and also
+// reports how many entries were skipped because the exporter cannot monitor them.
+func FetchSubscriptionResult(ctx context.Context, sub Subscription) (FetchResult, error) {
+	return fetchSubscriptionResult(ctx, sub, false)
+}
+
+func fetchSubscriptionResult(ctx context.Context, sub Subscription, allowEmpty bool) (FetchResult, error) {
 	if err := validateSubscription(sub); err != nil {
-		return nil, err
+		return FetchResult{}, err
 	}
 	timeout := 30 * time.Second
 	if sub.Timeout != "" {
@@ -63,7 +82,7 @@ func fetchSubscription(ctx context.Context, sub Subscription, allowEmpty bool) (
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, sub.URL, nil)
 	if err != nil {
-		return nil, errors.New("invalid subscription request")
+		return FetchResult{}, errors.New("invalid subscription request")
 	}
 	for name, value := range sub.Headers {
 		req.Header.Set(name, value)
@@ -96,33 +115,38 @@ func fetchSubscription(ctx context.Context, sub Subscription, allowEmpty bool) (
 	if err != nil {
 		// net/http errors contain the full URL (often including a subscription token).
 		if ctx.Err() != nil {
-			return nil, ctx.Err()
+			return FetchResult{}, ctx.Err()
 		}
 		var timeoutErr interface{ Timeout() bool }
 		if errors.As(err, &timeoutErr) && timeoutErr.Timeout() {
-			return nil, errors.New("subscription request timed out")
+			return FetchResult{}, errors.New("subscription request timed out")
 		}
-		return nil, errors.New("subscription request failed")
+		return FetchResult{}, errors.New("subscription request failed")
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("subscription returned HTTP %d", resp.StatusCode)
+		return FetchResult{}, fmt.Errorf("subscription returned HTTP %d", resp.StatusCode)
 	}
 	body, err := io.ReadAll(io.LimitReader(resp.Body, maxSubscriptionBytes+1))
 	if err != nil {
 		if ctx.Err() != nil {
-			return nil, ctx.Err()
+			return FetchResult{}, ctx.Err()
 		}
-		return nil, errors.New("failed to read subscription response")
+		return FetchResult{}, errors.New("failed to read subscription response")
 	}
 	if len(body) > maxSubscriptionBytes {
-		return nil, errors.New("subscription exceeds 10 MiB limit")
+		return FetchResult{}, errors.New("subscription exceeds 10 MiB limit")
 	}
 	body = bytes.TrimSpace(bytes.TrimPrefix(body, []byte{0xef, 0xbb, 0xbf}))
 	if len(body) == 0 && allowEmpty {
-		return nil, nil
+		return FetchResult{}, nil
 	}
-	return parseSubscription(body, sub.Format)
+	return parseSubscriptionResult(body, sub.Format)
+}
+
+func fetchSubscription(ctx context.Context, sub Subscription, allowEmpty bool) ([]Tunnel, error) {
+	result, err := fetchSubscriptionResult(ctx, sub, allowEmpty)
+	return result.Tunnels, err
 }
 
 // ResolveSubscriptionsContext returns successful sources alongside an aggregate
@@ -167,20 +191,25 @@ func decodeSubscriptionBase64(content string) ([]byte, error) {
 }
 
 func parseSubscription(body []byte, format string) ([]Tunnel, error) {
+	result, err := parseSubscriptionResult(body, format)
+	return result.Tunnels, err
+}
+
+func parseSubscriptionResult(body []byte, format string) (FetchResult, error) {
 	if len(body) == 0 {
-		return nil, errors.New("empty subscription response")
+		return FetchResult{}, errors.New("empty subscription response")
 	}
 	if format == "" || format == "auto" {
 		if decoded, err := decodeSubscriptionBase64(string(body)); err == nil {
 			body = bytes.TrimSpace(decoded)
 		}
 		if len(body) == 0 {
-			return nil, errors.New("empty subscription response")
+			return FetchResult{}, errors.New("empty subscription response")
 		}
 		var object map[string]json.RawMessage
 		if body[0] == '{' && json.Unmarshal(body, &object) == nil {
 			if _, ok := object["proxies"]; ok {
-				return parseClashSubscription(body)
+				return wrapFetchResult(parseClashSubscription(body))
 			}
 		}
 		switch {
@@ -194,22 +223,33 @@ func parseSubscription(body []byte, format string) ([]Tunnel, error) {
 	}
 	switch format {
 	case "xray":
-		return parseXraySubscription(body)
+		return wrapFetchResult(parseXraySubscription(body))
 	case "clash":
-		return parseClashSubscription(body)
+		return wrapFetchResult(parseClashSubscription(body))
 	case "text":
 		return parseTextSubscription(body)
 	default:
-		return nil, errors.New("unsupported subscription format")
+		return FetchResult{}, errors.New("unsupported subscription format")
 	}
 }
 
-func parseTextSubscription(body []byte) ([]Tunnel, error) {
+func wrapFetchResult(tunnels []Tunnel, err error) (FetchResult, error) {
+	return FetchResult{Tunnels: tunnels}, err
+}
+
+// supportedShareLinkSchemes lists the share-link protocols the exporter can
+// monitor. Other entries of a text subscription are skipped and counted.
+var supportedShareLinkSchemes = map[string]bool{
+	"vless": true, "vmess": true, "trojan": true, "ss": true,
+	"hysteria2": true, "hy2": true, "wireguard": true, "wg": true,
+}
+
+func parseTextSubscription(body []byte) (FetchResult, error) {
 	content := strings.TrimSpace(string(body))
 	if decoded, err := decodeSubscriptionBase64(content); err == nil {
 		content = strings.TrimSpace(string(decoded))
 	}
-	var tunnels []Tunnel
+	var result FetchResult
 	seen := make(map[string]bool)
 	for i, line := range strings.Split(content, "\n") {
 		line = strings.TrimSpace(line)
@@ -218,12 +258,11 @@ func parseTextSubscription(body []byte) ([]Tunnel, error) {
 		}
 		u, err := url.Parse(line)
 		if err != nil || u.Scheme == "" {
-			return nil, fmt.Errorf("invalid subscription entry on line %d", i+1)
+			return FetchResult{}, fmt.Errorf("invalid subscription entry on line %d", i+1)
 		}
-		switch u.Scheme {
-		case "vless", "vmess", "trojan", "ss":
-		default:
-			return nil, fmt.Errorf("unsupported subscription protocol on line %d", i+1)
+		if !supportedShareLinkSchemes[u.Scheme] {
+			result.Skipped++
+			continue
 		}
 		if seen[line] {
 			continue
@@ -258,12 +297,12 @@ func parseTextSubscription(body []byte) ([]Tunnel, error) {
 			sum := sha256.Sum256([]byte(line))
 			name = fmt.Sprintf("server-%x", sum[:6])
 		}
-		tunnels = append(tunnels, Tunnel{Name: name, URL: line})
+		result.Tunnels = append(result.Tunnels, Tunnel{Name: name, URL: line})
 	}
-	if len(tunnels) == 0 {
-		return nil, errors.New("subscription contains no supported servers")
+	if len(result.Tunnels) == 0 {
+		return FetchResult{}, errors.New("subscription contains no supported servers")
 	}
-	return tunnels, nil
+	return result, nil
 }
 
 func parseXraySubscription(body []byte) ([]Tunnel, error) {

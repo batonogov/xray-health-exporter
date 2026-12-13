@@ -20,12 +20,15 @@ var (
 	SubscriptionRefreshErrors = prometheus.NewCounterVec(prometheus.CounterOpts{
 		Name: "xray_subscription_refresh_errors_total", Help: "Failed subscription refresh attempts",
 	}, []string{"name"})
+	SubscriptionSkipped = prometheus.NewGaugeVec(prometheus.GaugeOpts{
+		Name: "xray_subscription_skipped_servers", Help: "Servers in the accepted subscription response that use a share-link protocol the exporter cannot monitor",
+	}, []string{"name"})
 	subscriptionMu    sync.Mutex
 	subscriptionNames = make(map[string]struct{})
 )
 
 func init() {
-	prometheus.MustRegister(SubscriptionUp, SubscriptionLastSuccess, SubscriptionServers, SubscriptionRefreshErrors)
+	prometheus.MustRegister(SubscriptionUp, SubscriptionLastSuccess, SubscriptionServers, SubscriptionRefreshErrors, SubscriptionSkipped)
 }
 
 // UpdateSubscriptionStatus publishes source state without creating a refresh
@@ -47,6 +50,14 @@ func UpdateSubscriptionStatus(name string, up bool, lastSuccess time.Time, accep
 	}
 	SubscriptionLastSuccess.WithLabelValues(name).Set(stamp)
 	SubscriptionServers.WithLabelValues(name).Set(float64(acceptedServers))
+}
+
+// SetSubscriptionSkipped publishes how many entries of the accepted response
+// the exporter cannot monitor.
+func SetSubscriptionSkipped(name string, skipped int) {
+	subscriptionMu.Lock()
+	defer subscriptionMu.Unlock()
+	SubscriptionSkipped.WithLabelValues(name).Set(float64(skipped))
 }
 
 // IncSubscriptionRefreshErrors records one failed request or newly rejected
@@ -74,6 +85,7 @@ func CleanupSubscriptionMetrics(activeNames []string) {
 		SubscriptionLastSuccess.DeleteLabelValues(name)
 		SubscriptionServers.DeleteLabelValues(name)
 		SubscriptionRefreshErrors.DeleteLabelValues(name)
+		SubscriptionSkipped.DeleteLabelValues(name)
 		delete(subscriptionNames, name)
 	}
 }

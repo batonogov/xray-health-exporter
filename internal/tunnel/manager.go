@@ -439,6 +439,8 @@ func CleanupRemovedTunnelMetrics(oldInstances, newInstances []*TunnelInstance) {
 type subscriptionState struct {
 	tunnels         []config.Tunnel
 	staged          []config.Tunnel // Fetched successfully, awaiting an atomic candidate apply.
+	skipped         int             // Skipped entries of the accepted response.
+	stagedSkipped   int             // Skipped entries of the staged response.
 	lastAttempt     time.Time
 	stagedAt        time.Time
 	lastSuccess     time.Time
@@ -520,6 +522,7 @@ func (tm *TunnelManager) reloadConfigContext(ctx context.Context, configFile str
 		for key, name := range names {
 			state := tm.sources[key]
 			metrics.UpdateSubscriptionStatus(name, len(state.tunnels) > 0 && !state.lastFetchFailed, state.lastSuccess, len(state.tunnels))
+			metrics.SetSubscriptionSkipped(name, state.skipped)
 		}
 	}()
 	for i, sub := range cfg.Subscriptions {
@@ -533,9 +536,9 @@ func (tm *TunnelManager) reloadConfigContext(ctx context.Context, configFile str
 		state, exists := tm.sources[key]
 		interval, _ := time.ParseDuration(sub.UpdateInterval)
 		if !exists || (!refresh && len(state.tunnels) == 0 && len(state.staged) == 0) || (refresh && !time.Now().Before(state.lastAttempt.Add(interval))) {
-			tunnels, fetchErr := config.FetchSubscriptionContext(ctx, sub)
+			fetched, fetchErr := config.FetchSubscriptionResult(ctx, sub)
 			state.lastAttempt = time.Now()
-			if fetchErr == nil && len(tunnels) == 0 {
+			if fetchErr == nil && len(fetched.Tunnels) == 0 {
 				fetchErr = fmt.Errorf("empty subscription response")
 			}
 			if fetchErr != nil {
@@ -544,8 +547,12 @@ func (tm *TunnelManager) reloadConfigContext(ctx context.Context, configFile str
 				slog.Warn("subscription refresh failed; retaining previous tunnels", "subscription_index", i, "error", fetchErr)
 			} else {
 				state.lastFetchFailed = false
-				state.staged = tunnels
+				state.staged = fetched.Tunnels
+				state.stagedSkipped = fetched.Skipped
 				state.stagedAt = state.lastAttempt
+				if fetched.Skipped > 0 {
+					slog.Warn("subscription has servers the exporter cannot monitor", "subscription", name, "skipped", fetched.Skipped)
+				}
 			}
 			tm.sources[key] = state
 		}
@@ -553,6 +560,8 @@ func (tm *TunnelManager) reloadConfigContext(ctx context.Context, configFile str
 		// but promote them to last-good only after the entire candidate applies.
 		if len(state.staged) != 0 {
 			state.tunnels = state.staged
+			state.skipped = state.stagedSkipped
+			state.stagedSkipped = 0
 			state.lastSuccess = state.stagedAt
 			state.staged = nil
 			state.stagedAt = time.Time{}

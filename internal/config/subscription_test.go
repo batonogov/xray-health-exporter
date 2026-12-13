@@ -14,6 +14,8 @@ import (
 	"time"
 
 	"github.com/xtls/xray-core/infra/conf"
+
+	"github.com/batonogov/xray-health-exporter/internal/metrics"
 )
 
 func TestSubscriptionValidation(t *testing.T) {
@@ -296,8 +298,8 @@ func TestTextSubscriptionSkipsUnsupportedProtocols(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(result.Tunnels) != 3 || result.Skipped != 2 {
-		t.Fatalf("got %d tunnels, %d skipped", len(result.Tunnels), result.Skipped)
+	if len(result.Tunnels) != 3 || result.Skipped[metrics.SkipUnsupported] != 2 || len(result.Skipped) != 1 {
+		t.Fatalf("got %d tunnels, skipped %v", len(result.Tunnels), result.Skipped)
 	}
 	for i, scheme := range []string{"vless://", "hysteria2://", "wireguard://"} {
 		if !strings.HasPrefix(result.Tunnels[i].URL, scheme) {

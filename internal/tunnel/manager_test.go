@@ -1259,18 +1259,18 @@ func TestSubscriptionReloadPreservesLastGoodAndInstances(t *testing.T) {
 	}
 }
 
-func TestSubscriptionRejectedCandidateDoesNotPoisonCache(t *testing.T) {
+func TestSubscriptionUnstartableResponseKeepsRunningTunnel(t *testing.T) {
 	var malformed atomic.Bool
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if malformed.Load() {
-			fmt.Fprint(w, `{"outbounds":[{"protocol":"does-not-exist"}]}`)
+			fmt.Fprint(w, `{"remarks":"valid","outbounds":[{"protocol":"does-not-exist"}]}`)
 			return
 		}
 		fmt.Fprint(w, `{"remarks":"valid","outbounds":[{"protocol":"freedom"}]}`)
 	}))
 	defer server.Close()
 	path := filepath.Join(t.TempDir(), "config.yaml")
-	os.WriteFile(path, []byte(fmt.Sprintf("subscriptions:\n  - url: %q\n", server.URL)), 0600)
+	os.WriteFile(path, []byte(fmt.Sprintf("subscriptions:\n  - name: tested\n    url: %q\n", server.URL)), 0600)
 	tm := NewTunnelManager(mockChecker{}, NewPrometheusMetrics())
 	defer func() { StopTunnels(tm.instances) }()
 	if err := tm.reloadConfig(path); err != nil {
@@ -1282,11 +1282,16 @@ func TestSubscriptionRejectedCandidateDoesNotPoisonCache(t *testing.T) {
 		state.lastAttempt = time.Time{}
 		tm.sources[key] = state
 	}
-	if err := tm.reloadConfigContext(context.Background(), path, true); err == nil {
-		t.Fatal("expected invalid Xray config failure")
+	// An entry that cannot start is isolated, not fatal: the candidate applies
+	// and the previous incarnation of the server keeps being monitored.
+	if err := tm.reloadConfigContext(context.Background(), path, true); err != nil {
+		t.Fatal(err)
 	}
 	if tm.instances[0] != original {
-		t.Fatal("invalid response replaced running tunnel")
+		t.Fatal("unstartable response replaced running tunnel")
+	}
+	if got := testutil.ToFloat64(metrics.SubscriptionSkipped.WithLabelValues("tested", metrics.SkipStart)); got != 1 {
+		t.Fatalf("xray_subscription_skipped_servers{reason=start} = %v, want 1", got)
 	}
 	if err := tm.reloadConfig(path); err != nil {
 		t.Fatalf("last-good cache was poisoned: %v", err)
@@ -1350,7 +1355,7 @@ func TestFileReloadRetriesSourcesWithoutAcceptedResponse(t *testing.T) {
 		body   string
 	}{
 		{name: "fetch failure", status: http.StatusServiceUnavailable, body: "unavailable"},
-		{name: "rejected new candidate", status: http.StatusOK, body: `{"outbounds":[{"protocol":"does-not-exist"}]}`},
+		{name: "response with no usable server", status: http.StatusOK, body: "not a share link"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var requests atomic.Int32
@@ -1560,17 +1565,18 @@ func TestStagedSubscriptionMetricsPreserveLatestFetchOutcome(t *testing.T) {
 func TestRejectedSubscriptionCandidateMetricsDoNotRepeat(t *testing.T) {
 	metrics.CleanupSubscriptionMetrics(nil)
 	defer metrics.CleanupSubscriptionMetrics(nil)
-	var invalid atomic.Bool
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if invalid.Load() {
-			fmt.Fprint(w, `{"outbounds":[{"protocol":"invalid-protocol"}]}`)
-			return
-		}
-		fmt.Fprint(w, `{"outbounds":[{"protocol":"freedom"}]}`)
+		fmt.Fprint(w, `{"remarks":"valid","outbounds":[{"protocol":"freedom"}]}`)
 	}))
 	defer server.Close()
-	path := filepath.Join(t.TempDir(), "config.yaml")
-	if err := os.WriteFile(path, []byte(fmt.Sprintf("subscriptions:\n  - name: tested\n    url: %q\n", server.URL)), 0600); err != nil {
+	dir := t.TempDir()
+	native := filepath.Join(dir, "xray.json")
+	if err := os.WriteFile(native, []byte(`{"outbounds":[{"protocol":"freedom"}]}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, "config.yaml")
+	subscriptions := fmt.Sprintf("subscriptions:\n  - name: tested\n    url: %q\n", server.URL)
+	if err := os.WriteFile(path, []byte(subscriptions), 0600); err != nil {
 		t.Fatal(err)
 	}
 	tm := NewTunnelManager(mockChecker{}, NewPrometheusMetrics())
@@ -1579,7 +1585,12 @@ func TestRejectedSubscriptionCandidateMetricsDoNotRepeat(t *testing.T) {
 		t.Fatal(err)
 	}
 	stamp := testutil.ToFloat64(metrics.SubscriptionLastSuccess.WithLabelValues("tested"))
-	invalid.Store(true)
+	// Static tunnels keep failing the whole candidate. Two of them claiming the
+	// same SOCKS port reject every later reload, with a fresh staged response.
+	clash := fmt.Sprintf("tunnels:\n  - name: clash-a\n    xray_config_file: %q\n    socks_port: 1080\n  - name: clash-b\n    xray_config_file: %q\n    socks_port: 1080\n", native, native)
+	if err := os.WriteFile(path, []byte(clash+subscriptions), 0600); err != nil {
+		t.Fatal(err)
+	}
 	for key, state := range tm.sources {
 		state.lastAttempt = time.Time{}
 		tm.sources[key] = state
@@ -1588,8 +1599,8 @@ func TestRejectedSubscriptionCandidateMetricsDoNotRepeat(t *testing.T) {
 		t.Fatal("invalid candidate accepted")
 	}
 	for i := 0; i < 2; i++ {
-		if err := tm.reloadConfig(path); err != nil {
-			t.Fatal(err)
+		if err := tm.reloadConfig(path); err == nil {
+			t.Fatal("cached reload accepted the invalid candidate")
 		}
 	}
 	if testutil.ToFloat64(metrics.SubscriptionUp.WithLabelValues("tested")) != 0 ||

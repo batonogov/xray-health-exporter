@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/batonogov/xray-health-exporter/internal/metrics"
 	"io"
 	"log/slog"
 	"net/http"
@@ -38,16 +39,42 @@ func validateSubscription(sub Subscription) error {
 	default:
 		return errors.New("format must be auto, text, xray, or clash")
 	}
+	if sub.MaxServers < 0 {
+		return errors.New("max_servers must not be negative")
+	}
 	return nil
 }
 
-// FetchSubscription retains the original URL-only API. New callers should use
-// FetchSubscriptionContext to configure the request and propagate cancellation.
 // FetchResult is the outcome of one subscription fetch.
 type FetchResult struct {
 	Tunnels []Tunnel
-	// Skipped counts entries whose share-link protocol the exporter cannot monitor.
-	Skipped int
+	// Skipped counts, per reason, the entries the exporter does not monitor.
+	Skipped map[string]int
+}
+
+func (r *FetchResult) addSkipped(reason string, count int) {
+	if r.Skipped == nil {
+		r.Skipped = map[string]int{}
+	}
+	r.Skipped[reason] += count
+}
+
+// clamp keeps a response within max_servers and bounds provider-supplied
+// names, which become metric labels.
+func (r *FetchResult) clamp(sub Subscription) {
+	limit := sub.MaxServers
+	if limit == 0 {
+		limit = DefaultMaxSubscriptionServers
+	}
+	if len(r.Tunnels) > limit {
+		r.addSkipped(metrics.SkipLimit, len(r.Tunnels)-limit)
+		r.Tunnels = r.Tunnels[:limit]
+	}
+	for i := range r.Tunnels {
+		if name := []rune(r.Tunnels[i].Name); len(name) > MaxTunnelNameRunes {
+			r.Tunnels[i].Name = string(name[:MaxTunnelNameRunes])
+		}
+	}
 }
 
 // FetchSubscription retains the original URL-only API. New callers should use
@@ -57,8 +84,6 @@ func FetchSubscription(subURL string) ([]Tunnel, error) {
 	return tunnels, err
 }
 
-// FetchSubscriptionContext retrieves and parses a complete subscription. Empty,
-// malformed, and oversized responses are errors, so callers can retain old state.
 // FetchSubscriptionContext retrieves and parses a complete subscription. Empty,
 // malformed, and oversized responses are errors, so callers can retain old state.
 func FetchSubscriptionContext(ctx context.Context, sub Subscription) ([]Tunnel, error) {
@@ -141,7 +166,12 @@ func fetchSubscriptionResult(ctx context.Context, sub Subscription, allowEmpty b
 	if len(body) == 0 && allowEmpty {
 		return FetchResult{}, nil
 	}
-	return parseSubscriptionResult(body, sub.Format)
+	result, err := parseSubscriptionResult(body, sub.Format)
+	if err != nil {
+		return FetchResult{}, err
+	}
+	result.clamp(sub)
+	return result, nil
 }
 
 func fetchSubscription(ctx context.Context, sub Subscription, allowEmpty bool) ([]Tunnel, error) {
@@ -209,7 +239,7 @@ func parseSubscriptionResult(body []byte, format string) (FetchResult, error) {
 		var object map[string]json.RawMessage
 		if body[0] == '{' && json.Unmarshal(body, &object) == nil {
 			if _, ok := object["proxies"]; ok {
-				return wrapFetchResult(parseClashSubscription(body))
+				return parseClashSubscription(body)
 			}
 		}
 		switch {
@@ -223,9 +253,9 @@ func parseSubscriptionResult(body []byte, format string) (FetchResult, error) {
 	}
 	switch format {
 	case "xray":
-		return wrapFetchResult(parseXraySubscription(body))
+		return parseXraySubscription(body)
 	case "clash":
-		return wrapFetchResult(parseClashSubscription(body))
+		return parseClashSubscription(body)
 	case "text":
 		return parseTextSubscription(body)
 	default:
@@ -233,12 +263,9 @@ func parseSubscriptionResult(body []byte, format string) (FetchResult, error) {
 	}
 }
 
-func wrapFetchResult(tunnels []Tunnel, err error) (FetchResult, error) {
-	return FetchResult{Tunnels: tunnels}, err
-}
-
 // supportedShareLinkSchemes lists the share-link protocols the exporter can
-// monitor. Other entries of a text subscription are skipped and counted.
+// monitor. Entries the exporter cannot use are skipped and counted per reason,
+// so one line never hides the servers around it.
 var supportedShareLinkSchemes = map[string]bool{
 	"vless": true, "vmess": true, "trojan": true, "ss": true,
 	"hysteria2": true, "hy2": true, "wireguard": true, "wg": true,
@@ -251,17 +278,18 @@ func parseTextSubscription(body []byte) (FetchResult, error) {
 	}
 	var result FetchResult
 	seen := make(map[string]bool)
-	for i, line := range strings.Split(content, "\n") {
+	for _, line := range strings.Split(content, "\n") {
 		line = strings.TrimSpace(line)
 		if line == "" || strings.HasPrefix(line, "#") {
 			continue
 		}
 		u, err := url.Parse(line)
 		if err != nil || u.Scheme == "" {
-			return FetchResult{}, fmt.Errorf("invalid subscription entry on line %d", i+1)
+			result.addSkipped(metrics.SkipInvalid, 1)
+			continue
 		}
 		if !supportedShareLinkSchemes[u.Scheme] {
-			result.Skipped++
+			result.addSkipped(metrics.SkipUnsupported, 1)
 			continue
 		}
 		if seen[line] {
@@ -305,27 +333,26 @@ func parseTextSubscription(body []byte) (FetchResult, error) {
 	return result, nil
 }
 
-func parseXraySubscription(body []byte) ([]Tunnel, error) {
+func parseXraySubscription(body []byte) (FetchResult, error) {
 	var configs []json.RawMessage
 	if len(bytes.TrimSpace(body)) > 0 && bytes.TrimSpace(body)[0] == '[' {
 		if json.Unmarshal(body, &configs) != nil {
-			return nil, errors.New("invalid Xray JSON subscription")
+			return FetchResult{}, errors.New("invalid Xray JSON subscription")
 		}
 	} else {
 		configs = []json.RawMessage{body}
 	}
 	if len(configs) == 0 {
-		return nil, errors.New("Xray subscription contains no configs")
+		return FetchResult{}, errors.New("Xray subscription contains no configs")
 	}
-	var tunnels []Tunnel
-	for i, raw := range configs {
+	var result FetchResult
+	for _, raw := range configs {
 		var cfg map[string]json.RawMessage
-		if json.Unmarshal(raw, &cfg) != nil || cfg == nil {
-			return nil, fmt.Errorf("invalid Xray config at index %d", i)
-		}
 		var outbounds []json.RawMessage
-		if json.Unmarshal(cfg["outbounds"], &outbounds) != nil || len(outbounds) == 0 {
-			return nil, fmt.Errorf("Xray config %d requires nonempty outbounds", i)
+		if json.Unmarshal(raw, &cfg) != nil || cfg == nil ||
+			json.Unmarshal(cfg["outbounds"], &outbounds) != nil || len(outbounds) == 0 {
+			result.addSkipped(metrics.SkipInvalid, 1)
+			continue
 		}
 		var name string
 		_ = json.Unmarshal(cfg["remarks"], &name)
@@ -336,7 +363,10 @@ func parseXraySubscription(body []byte) ([]Tunnel, error) {
 			sum := sha256.Sum256(raw)
 			name = fmt.Sprintf("xray-%x", sum[:6])
 		}
-		tunnels = append(tunnels, Tunnel{Name: name, XrayConfigJSON: append(json.RawMessage(nil), raw...)})
+		result.Tunnels = append(result.Tunnels, Tunnel{Name: name, XrayConfigJSON: append(json.RawMessage(nil), raw...)})
 	}
-	return tunnels, nil
+	if len(result.Tunnels) == 0 {
+		return FetchResult{}, fmt.Errorf("Xray subscription contains no usable configs (%d rejected)", len(configs))
+	}
+	return result, nil
 }

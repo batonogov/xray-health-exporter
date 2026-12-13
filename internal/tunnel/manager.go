@@ -182,7 +182,16 @@ func InitTunnel(tunnel *config.Tunnel, socksPort int) (*TunnelInstance, error) {
 // assigns SOCKS ports, and waits for the ports to become ready. It does NOT
 // start periodic checker goroutines — that is the caller's responsibility.
 // This is shared between InitializeTunnels (daemon) and RunOnce (one-shot).
+// createTunnelInstances starts every tunnel and fails on the first one that
+// cannot start.
 func createTunnelInstances(cfg *config.Config, baseSocksPort int) ([]*TunnelInstance, int, error) {
+	return createTunnelInstancesFrom(cfg, baseSocksPort, len(cfg.Tunnels))
+}
+
+// createTunnelInstancesFrom starts the tunnels and waits for their SOCKS ports.
+// Entries from index skippableFrom on come from subscriptions: one that cannot
+// start is skipped with a warning instead of failing the whole run.
+func createTunnelInstancesFrom(cfg *config.Config, baseSocksPort, skippableFrom int) ([]*TunnelInstance, int, error) {
 	if len(cfg.Tunnels) == 0 {
 		return nil, baseSocksPort, fmt.Errorf("no tunnels to initialize")
 	}
@@ -215,6 +224,10 @@ func createTunnelInstances(cfg *config.Config, baseSocksPort int) ([]*TunnelInst
 
 		ti, err := InitTunnel(&tunnel, socksPort)
 		if err != nil {
+			if i >= skippableFrom {
+				slog.Warn("skipping subscription server", "server", tunnel.Name, "error", err)
+				continue
+			}
 			// Cleanup already created instances
 			for _, instance := range tunnelInstances {
 				instance.XrayInstance.Close()
@@ -442,8 +455,8 @@ func CleanupRemovedTunnelMetrics(oldInstances, newInstances []*TunnelInstance) {
 type subscriptionState struct {
 	tunnels         []config.Tunnel
 	staged          []config.Tunnel // Fetched successfully, awaiting an atomic candidate apply.
-	skipped         int             // Skipped entries of the accepted response.
-	stagedSkipped   int             // Skipped entries of the staged response.
+	skipped         map[string]int  // Skipped entries of the accepted response, per reason.
+	stagedSkipped   map[string]int  // Skipped entries of the staged response, per reason.
 	lastAttempt     time.Time
 	stagedAt        time.Time
 	lastSuccess     time.Time
@@ -475,6 +488,82 @@ func (tm *TunnelManager) reloadConfig(configFile string) error {
 	return tm.reloadConfigContext(context.Background(), configFile, false)
 }
 
+// subscriptionName is the metric identity of a source.
+func subscriptionName(sub config.Subscription, index int) string {
+	if sub.Name != "" {
+		return sub.Name
+	}
+	return fmt.Sprintf("subscription-%d", index+1)
+}
+
+// admitSubscriptionTunnels appends the entries of one source that the exporter
+// can monitor to cfg.Tunnels and returns their source name, one per appended
+// entry. An entry whose name is already taken or whose config does not
+// validate is skipped and counted. Static tunnels keep failing the whole
+// candidate; subscription entries come from a third party and are isolated.
+func admitSubscriptionTunnels(cfg *config.Config, tunnels []config.Tunnel, source string, seen map[string]bool, skips map[string]map[string]int, rejected map[string][]string) []string {
+	var origin []string
+	for _, tunnel := range tunnels {
+		config.ApplyTunnelDefaults(&tunnel, cfg.Defaults)
+		reason := ""
+		if seen[tunnel.Name] {
+			reason = metrics.SkipDuplicate
+		} else if err := tunnel.Validate(); err != nil {
+			reason = metrics.SkipInvalid
+		}
+		if reason != "" {
+			noteSkipped(skips, rejected, source, reason, tunnel.Name)
+			continue
+		}
+		seen[tunnel.Name] = true
+		cfg.Tunnels = append(cfg.Tunnels, tunnel)
+		origin = append(origin, source)
+	}
+	return origin
+}
+
+// addSkips sums fetch-time skip counts into skips.
+func addSkips(skips map[string]map[string]int, source string, counts map[string]int) {
+	for reason, count := range counts {
+		if skips[source] == nil {
+			skips[source] = map[string]int{}
+		}
+		skips[source][reason] += count
+	}
+}
+
+// noteSkipped records one entry the exporter does not monitor.
+func noteSkipped(skips map[string]map[string]int, rejected map[string][]string, source, reason, name string) {
+	if skips[source] == nil {
+		skips[source] = map[string]int{}
+	}
+	skips[source][reason]++
+	if rejected != nil {
+		rejected[source] = append(rejected[source], name+" ("+reason+")")
+	}
+}
+
+// warnSkipped reports once per source what the exporter does not monitor.
+func warnSkipped(source string, skipped map[string]int, rejected []string) {
+	total := 0
+	reasons := make([]string, 0, len(metrics.SubscriptionSkipReasons))
+	for _, reason := range metrics.SubscriptionSkipReasons {
+		if skipped[reason] > 0 {
+			reasons = append(reasons, fmt.Sprintf("%s=%d", reason, skipped[reason]))
+			total += skipped[reason]
+		}
+	}
+	if total == 0 {
+		return
+	}
+	const listed = 20
+	servers := append([]string(nil), rejected...)
+	if len(servers) > listed {
+		servers = append(servers[:listed:listed], fmt.Sprintf("and %d more", len(servers)-listed))
+	}
+	slog.Warn("subscription has servers the exporter cannot monitor", "subscription", source, "skipped", total, "reasons", strings.Join(reasons, " "), "servers", strings.Join(servers, ", "))
+}
+
 // reloadConfigContext serializes file changes and subscription refreshes. File
 // changes reuse cached responses; scheduled refreshes fetch only due sources.
 func (tm *TunnelManager) reloadConfigContext(ctx context.Context, configFile string, refresh bool) (err error) {
@@ -503,7 +592,8 @@ func (tm *TunnelManager) reloadConfigContext(ctx context.Context, configFile str
 		tm.sources = make(map[string]subscriptionState)
 	}
 	pending := make(map[string]subscriptionState)
-	names := make(map[string]string)
+	keys := make([]string, len(cfg.Subscriptions))
+	names := make(map[string]string, len(cfg.Subscriptions))
 	var activeNames []string
 	var unresolved error
 	validatingCandidate := false
@@ -511,7 +601,7 @@ func (tm *TunnelManager) reloadConfigContext(ctx context.Context, configFile str
 		// A staged response is counted as rejected only once. Keep accepted state
 		// intact, and retain any later failed HTTP status when publishing metrics.
 		if err != nil && validatingCandidate {
-			for key := range names {
+			for _, key := range keys {
 				state := tm.sources[key]
 				if len(state.staged) != 0 {
 					metrics.IncSubscriptionRefreshErrors(names[key])
@@ -522,20 +612,18 @@ func (tm *TunnelManager) reloadConfigContext(ctx context.Context, configFile str
 				}
 			}
 		}
-		for key, name := range names {
+		for _, key := range keys {
 			state := tm.sources[key]
-			metrics.UpdateSubscriptionStatus(name, len(state.tunnels) > 0 && !state.lastFetchFailed, state.lastSuccess, len(state.tunnels))
-			metrics.SetSubscriptionSkipped(name, state.skipped)
+			metrics.UpdateSubscriptionStatus(names[key], len(state.tunnels) > 0 && !state.lastFetchFailed, state.lastSuccess, len(state.tunnels))
+			metrics.SetSubscriptionSkipped(names[key], state.skipped)
 		}
 	}()
 	for i, sub := range cfg.Subscriptions {
-		name := sub.Name
-		if name == "" {
-			name = fmt.Sprintf("subscription-%d", i+1)
-		}
-		activeNames = append(activeNames, name)
+		name := subscriptionName(sub, i)
 		key := subscriptionKey(sub)
+		keys[i] = key
 		names[key] = name
+		activeNames = append(activeNames, name)
 		state, exists := tm.sources[key]
 		interval, _ := time.ParseDuration(sub.UpdateInterval)
 		if !exists || (!refresh && len(state.tunnels) == 0 && len(state.staged) == 0) || (refresh && !time.Now().Before(state.lastAttempt.Add(interval))) {
@@ -553,9 +641,6 @@ func (tm *TunnelManager) reloadConfigContext(ctx context.Context, configFile str
 				state.staged = fetched.Tunnels
 				state.stagedSkipped = fetched.Skipped
 				state.stagedAt = state.lastAttempt
-				if fetched.Skipped > 0 {
-					slog.Warn("subscription has servers the exporter cannot monitor", "subscription", name, "skipped", fetched.Skipped)
-				}
 			}
 			tm.sources[key] = state
 		}
@@ -564,7 +649,7 @@ func (tm *TunnelManager) reloadConfigContext(ctx context.Context, configFile str
 		if len(state.staged) != 0 {
 			state.tunnels = state.staged
 			state.skipped = state.stagedSkipped
-			state.stagedSkipped = 0
+			state.stagedSkipped = nil
 			state.lastSuccess = state.stagedAt
 			state.staged = nil
 			state.stagedAt = time.Time{}
@@ -574,16 +659,27 @@ func (tm *TunnelManager) reloadConfigContext(ctx context.Context, configFile str
 			continue
 		}
 		pending[key] = state
-		for _, tunnel := range state.tunnels {
-			config.ApplyTunnelDefaults(&tunnel, cfg.Defaults)
-			cfg.Tunnels = append(cfg.Tunnels, tunnel)
-		}
 	}
 	if err := ctx.Err(); err != nil {
 		return err
 	}
 	if unresolved != nil {
 		return unresolved
+	}
+	origin := make([]string, len(cfg.Tunnels))
+	seen := make(map[string]bool, len(cfg.Tunnels)+len(pending))
+	for _, tunnel := range cfg.Tunnels {
+		seen[tunnel.Name] = true
+	}
+	skips := make(map[string]map[string]int)
+	rejected := make(map[string][]string)
+	for _, key := range keys {
+		state, active := pending[key]
+		if !active {
+			continue
+		}
+		addSkips(skips, names[key], state.skipped)
+		origin = append(origin, admitSubscriptionTunnels(cfg, state.tunnels, names[key], seen, skips, rejected)...)
 	}
 	validatingCandidate = true
 	if len(cfg.Tunnels) == 0 {
@@ -592,8 +688,22 @@ func (tm *TunnelManager) reloadConfigContext(ctx context.Context, configFile str
 	if err := config.ValidateTunnels(cfg); err != nil {
 		return fmt.Errorf("config validation failed: %w", err)
 	}
-	if err := tm.reconcile(ctx, cfg); err != nil {
+	startSkips, startRejected, err := tm.reconcile(ctx, cfg, origin)
+	if err != nil {
 		return err
+	}
+	for source, names := range startRejected {
+		rejected[source] = append(rejected[source], names...)
+	}
+	for _, key := range keys {
+		state, active := pending[key]
+		if !active {
+			continue
+		}
+		addSkips(skips, names[key], startSkips[names[key]])
+		state.skipped = skips[names[key]]
+		pending[key] = state
+		warnSkipped(names[key], state.skipped, rejected[names[key]])
 	}
 	tm.sources = pending
 	metrics.CleanupSubscriptionMetrics(activeNames)
@@ -602,9 +712,22 @@ func (tm *TunnelManager) reloadConfigContext(ctx context.Context, configFile str
 
 // reconcile starts only changed tunnels and keeps the old set intact if a new
 // instance cannot start. Ports still owned by the old set remain reserved.
-func (tm *TunnelManager) reconcile(ctx context.Context, cfg *config.Config) error {
+// reconcile starts only changed tunnels and keeps the old set intact if a new
+// instance cannot start. Ports still owned by the old set remain reserved.
+//
+// origin names the subscription source of every tunnel, aligned with
+// cfg.Tunnels; an empty entry is a static tunnel. A static tunnel that cannot
+// start rolls the whole candidate back. A subscription entry is isolated: it
+// is skipped and counted, and a server whose link stopped working keeps its
+// previous instance until the link is fixed or the entry disappears. The skip
+// counts per source and the skipped names are returned.
+func (tm *TunnelManager) reconcile(ctx context.Context, cfg *config.Config, origin []string) (map[string]map[string]int, map[string][]string, error) {
 	tm.mu.RLock()
 	old := append([]*TunnelInstance(nil), tm.instances...)
+	previousByName := make(map[string]*TunnelInstance, len(tm.instances))
+	for _, ti := range tm.instances {
+		previousByName[ti.Name] = ti
+	}
 	tm.mu.RUnlock()
 	available := make(map[string][]*TunnelInstance)
 	occupied := make(map[int]bool)
@@ -622,11 +745,22 @@ func (tm *TunnelManager) reconcile(ctx context.Context, cfg *config.Config) erro
 	var next, created []*TunnelInstance
 	keys := make(map[*TunnelInstance]string)
 	retained := make(map[*TunnelInstance]bool)
+	skips := make(map[string]map[string]int)
+	rejected := make(map[string][]string)
 	rollback := func(err error) error { StopTunnels(created); return err }
-	for _, t := range cfg.Tunnels {
+	for i, t := range cfg.Tunnels {
+		source := ""
+		if i < len(origin) {
+			source = origin[i]
+		}
 		key, err := tunnelFingerprint(t)
 		if err != nil {
-			return rollback(err)
+			if source != "" {
+				noteSkipped(skips, rejected, source, metrics.SkipStart, t.Name)
+				slog.Warn("skipping subscription server", "subscription", source, "server", t.Name, "error", err)
+				continue
+			}
+			return nil, nil, rollback(err)
 		}
 		if candidates := available[key]; len(candidates) > 0 {
 			ti := candidates[0]
@@ -643,32 +777,47 @@ func (tm *TunnelManager) reconcile(ctx context.Context, cfg *config.Config) erro
 				port++
 			}
 			if port > 65535 {
-				return rollback(fmt.Errorf("no SOCKS ports available"))
+				return nil, nil, rollback(fmt.Errorf("no SOCKS ports available"))
 			}
 		} else {
 			for _, ti := range old {
 				if ti.SocksPort == port {
-					return rollback(fmt.Errorf("cannot replace active tunnel on explicit socks_port %d; restart required", port))
+					return nil, nil, rollback(fmt.Errorf("cannot replace active tunnel on explicit socks_port %d; restart required", port))
 				}
 			}
 		}
 		if err := ctx.Err(); err != nil {
-			return rollback(err)
+			return nil, nil, rollback(err)
 		}
 		ti, err := InitTunnel(&t, port)
+		if err == nil {
+			err = WaitForSOCKSPort(port, metrics.SocksStartupTimeout)
+		}
 		if err != nil {
-			return rollback(fmt.Errorf("failed to initialize tunnel %q: %w", t.Name, err))
+			if ti != nil {
+				StopTunnels([]*TunnelInstance{ti})
+			}
+			if source == "" {
+				return nil, nil, rollback(fmt.Errorf("failed to initialize tunnel %q: %w", t.Name, err))
+			}
+			slog.Warn("skipping subscription server", "subscription", source, "server", t.Name, "error", err)
+			// Keep monitoring the previous incarnation of a server whose new
+			// link does not work.
+			if previous := previousByName[t.Name]; previous != nil && !retained[previous] && tm.fingerprints[previous] != "" {
+				retained[previous] = true
+				keys[previous] = tm.fingerprints[previous]
+				next = append(next, previous)
+			}
+			noteSkipped(skips, rejected, source, metrics.SkipStart, t.Name)
+			continue
 		}
 		created = append(created, ti)
-		if err := WaitForSOCKSPort(port, metrics.SocksStartupTimeout); err != nil {
-			return rollback(err)
-		}
 		occupied[port] = true
 		next = append(next, ti)
 		keys[ti] = key
 	}
 	if err := ctx.Err(); err != nil {
-		return rollback(err)
+		return nil, nil, rollback(err)
 	}
 	for _, ti := range created {
 		checkCtx, cancel := context.WithCancel(ctx)
@@ -694,7 +843,7 @@ func (tm *TunnelManager) reconcile(ctx context.Context, cfg *config.Config) erro
 	StopTunnels(removed)
 	CleanupRemovedTunnelMetrics(removed, next)
 	metrics.SetTunnelsConfigured(len(next))
-	return nil
+	return skips, rejected, nil
 }
 
 // prometheusMetrics is the production MetricsUpdater backed by the global

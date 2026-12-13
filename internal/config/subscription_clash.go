@@ -4,31 +4,44 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/batonogov/xray-health-exporter/internal/metrics"
 	"strconv"
 	"strings"
 
 	"gopkg.in/yaml.v3"
 )
 
+// errClashUnsupported marks a proxy the exporter can never convert. Such a
+// proxy is counted as unsupported, everything else as invalid.
+var errClashUnsupported = errors.New("unsupported")
+
 // Clash subscriptions describe proxies individually; routing and proxy groups
 // belong to the client and are intentionally not imported by the exporter.
-func parseClashSubscription(body []byte) ([]Tunnel, error) {
+func parseClashSubscription(body []byte) (FetchResult, error) {
 	var document struct {
 		Proxies []map[string]any `yaml:"proxies"`
 	}
 	if yaml.Unmarshal(body, &document) != nil {
-		return nil, errors.New("invalid Clash YAML subscription")
+		return FetchResult{}, errors.New("invalid Clash YAML subscription")
 	}
 	if len(document.Proxies) == 0 {
-		return nil, errors.New("Clash subscription contains no proxies")
+		return FetchResult{}, errors.New("Clash subscription contains no proxies")
 	}
-	result := make([]Tunnel, 0, len(document.Proxies))
-	for i, proxy := range document.Proxies {
+	var result FetchResult
+	for _, proxy := range document.Proxies {
 		tunnel, err := clashProxy(proxy)
 		if err != nil {
-			return nil, fmt.Errorf("Clash proxy %d: %w", i, err)
+			if errors.Is(err, errClashUnsupported) {
+				result.addSkipped(metrics.SkipUnsupported, 1)
+			} else {
+				result.addSkipped(metrics.SkipInvalid, 1)
+			}
+			continue
 		}
-		result = append(result, tunnel)
+		result.Tunnels = append(result.Tunnels, tunnel)
+	}
+	if len(result.Tunnels) == 0 {
+		return FetchResult{}, fmt.Errorf("Clash subscription contains no usable proxies (%d rejected)", len(document.Proxies))
 	}
 	return result, nil
 }
@@ -46,7 +59,7 @@ func clashProxy(p map[string]any) (Tunnel, error) {
 	case "ss":
 		allowed = "name type server port udp cipher password"
 	default:
-		return Tunnel{}, errors.New("unsupported proxy type (supported: vless, vmess, trojan, ss)")
+		return Tunnel{}, fmt.Errorf("%w proxy type (supported: vless, vmess, trojan, ss)", errClashUnsupported)
 	}
 	if err := rejectClashKeys(p, allowed); err != nil {
 		return Tunnel{}, err
@@ -193,7 +206,7 @@ func clashStream(p map[string]any, protocol string) (map[string]any, error) {
 		}
 		stream["grpcSettings"] = map[string]any{"serviceName": service}
 	default:
-		return nil, errors.New("unsupported Clash network (supported: tcp, ws, grpc)")
+		return nil, fmt.Errorf("%w Clash network (supported: tcp, ws, grpc)", errClashUnsupported)
 	}
 	if _, ok := p["ws-opts"]; ok && network != "ws" {
 		return nil, errors.New("ws-opts requires network ws")

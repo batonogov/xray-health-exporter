@@ -1191,3 +1191,38 @@ func TestCheck_DefaultMethodIsHTTP(t *testing.T) {
 		t.Errorf("expected tunnel up via default http method, got error: %v", result.Err)
 	}
 }
+
+// RUN_ONCE starts without a resolved real IP and checks tunnels in parallel;
+// they used to resolve it once each, hammering the echo service.
+func TestCheckByIPSharesRealIPLookup(t *testing.T) {
+	var lookups atomic.Int32
+	echo := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		lookups.Add(1)
+		w.Write([]byte("203.0.113.10"))
+	}))
+	defer echo.Close()
+
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, portStr, _ := net.SplitHostPort(listener.Addr().String())
+	listener.Close()
+	socksPort := 0
+	fmt.Sscanf(portStr, "%d", &socksPort)
+
+	ti := &tunnel.TunnelInstance{Name: "ip-shared", IPCheckURL: echo.URL, SocksPort: socksPort, CheckTimeout: time.Second, CheckMethod: "ip"}
+	var wg sync.WaitGroup
+	for range 8 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			DefaultChecker{}.Check(ti)
+		}()
+	}
+	wg.Wait()
+
+	if got := lookups.Load(); got != 1 {
+		t.Fatalf("real IP looked up %d times for 8 parallel checks", got)
+	}
+}

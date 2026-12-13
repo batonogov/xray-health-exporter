@@ -338,6 +338,9 @@ func RunTunnelChecker(ctx context.Context, ti *TunnelInstance, checker HealthChe
 			}
 
 			result := checker.Check(ti)
+			if !result.Up && result.Err != nil {
+				mu.RecordError(ti.Name, ti.MetricLabels, result.Err)
+			}
 			if result.Up {
 				if result.Err != nil {
 					slog.Warn("failed to read response body", "tunnel", ti.Name, "error", result.Err)

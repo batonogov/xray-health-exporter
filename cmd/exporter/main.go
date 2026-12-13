@@ -187,18 +187,16 @@ func main() {
 		go metrics.PushLoop(ctx, *pushCfg)
 	}
 
+	probingStopped := false
 	probingDone := make(chan struct{})
+	probingExit := make(chan error, 1)
 	go func() {
 		defer close(probingDone)
-		if lec != nil {
-			if err := leaderelection.RunWithLeaderElection(ctx, lec, configFile, probeChecker, probeMetrics); err != nil {
-				slog.Info("leader election stopped", "error", err)
-			}
-			return
+		err := runProbing(ctx, lec, configFile, probeChecker, probeMetrics)
+		if err != nil {
+			slog.Error("probing stopped", "error", err)
 		}
-		if err := tunnel.RunProbing(ctx, configFile, probeChecker, probeMetrics); err != nil {
-			slog.Info("probing stopped", "error", err)
-		}
+		probingExit <- err
 	}()
 
 	select {
@@ -209,6 +207,7 @@ func main() {
 	case <-ctx.Done():
 	case <-probingDone:
 		slog.Warn("probing exited unexpectedly, shutting down")
+		probingStopped = true
 	}
 
 	slog.Info("shutdown signal received, stopping HTTP server")
@@ -224,6 +223,24 @@ func main() {
 	case <-time.After(15 * time.Second):
 		slog.Warn("probing did not stop within timeout, exiting anyway", "timeout", "15s")
 	}
+
+	// A broken config or a failed startup must not look like a clean exit to a
+	// supervisor. stop() above already canceled ctx, so the signal state is
+	// captured before the shutdown.
+	if probingStopped {
+		if err := <-probingExit; err != nil {
+			os.Exit(1)
+		}
+	}
+}
+
+// runProbing starts probing with or without leader election and reports the
+// error that stopped it.
+func runProbing(ctx context.Context, lec *leaderelection.LeaderElectionConfig, configFile string, checker tunnel.HealthChecker, mu tunnel.MetricsUpdater) error {
+	if lec != nil {
+		return leaderelection.RunWithLeaderElection(ctx, lec, configFile, checker, mu)
+	}
+	return tunnel.RunProbing(ctx, configFile, checker, mu)
 }
 
 // minCheckInterval loads the config file and returns the smallest check_interval

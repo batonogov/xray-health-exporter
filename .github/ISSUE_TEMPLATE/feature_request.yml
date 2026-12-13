@@ -1,0 +1,24 @@
+name: Feature request
+description: An improvement to an existing feature or something new.
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: The problem you want solved
+      description: What you are trying to achieve and what blocks you today.
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: What you would like to happen
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives you considered
+  - type: input
+    id: panel
+    attributes:
+      label: Panel and client
+      description: "If this is about share links, name the panel that exports them and the client that imports them."

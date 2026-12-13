@@ -1,0 +1,50 @@
+name: Bug report
+description: Something does not work the way the documentation says.
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for the report. Remove credentials before posting: share links carry UUIDs and passwords.
+  - type: input
+    id: version
+    attributes:
+      label: Exporter version
+      description: Output of `xray-health-exporter --version`.
+    validations:
+      required: true
+  - type: dropdown
+    id: install
+    attributes:
+      label: How is it installed
+      options:
+        - Release binary
+        - Docker image from ghcr.io
+        - Helm chart or Kubernetes manifest
+        - Built from source
+    validations:
+      required: true
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened
+      description: What you expected and what you got instead.
+    validations:
+      required: true
+  - type: textarea
+    id: config
+    attributes:
+      label: Configuration
+      description: The smallest configuration that shows the problem, with credentials replaced.
+      render: yaml
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs
+      description: The exporter log around the problem. Run `xray-health-exporter --check-config -config <file>` first and paste its output.
+      render: text
+  - type: textarea
+    id: context
+    attributes:
+      label: Environment
+      description: OS, Xray panel and version if the tunnels come from a panel (3x-ui, Remnawave, Marzban), check method in use.

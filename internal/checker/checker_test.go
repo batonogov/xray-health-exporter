@@ -1114,6 +1114,46 @@ func TestResolveRealIP_Unreachable(t *testing.T) {
 	}
 }
 
+func TestResolveRealIP_IgnoresProxyEnvironment(t *testing.T) {
+	hit := make(chan struct{}, 1)
+	proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		select {
+		case hit <- struct{}{}:
+		default:
+		}
+		w.WriteHeader(http.StatusBadGateway)
+	}))
+	defer proxy.Close()
+	for _, key := range []string{"HTTP_PROXY", "HTTPS_PROXY", "http_proxy", "https_proxy"} {
+		t.Setenv(key, proxy.URL)
+	}
+	t.Setenv("NO_PROXY", "")
+	t.Setenv("no_proxy", "")
+
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Write([]byte("203.0.113.42"))
+	}))
+	defer ts.Close()
+
+	ip, err := ResolveRealIP(context.Background(), ts.URL)
+	if err != nil {
+		t.Fatalf("ResolveRealIP error: %v", err)
+	}
+	if ip != "203.0.113.42" {
+		t.Errorf("got IP %q, want 203.0.113.42", ip)
+	}
+
+	select {
+	case <-hit:
+		t.Error("real IP lookup went through the proxy environment")
+	default:
+	}
+	transport, ok := realIPClient().Transport.(*http.Transport)
+	if !ok || transport.Proxy != nil {
+		t.Error("real IP client must not take a proxy from the environment")
+	}
+}
+
 // --- Test for Check routing (default = http) ---
 
 func TestCheck_DefaultMethodIsHTTP(t *testing.T) {

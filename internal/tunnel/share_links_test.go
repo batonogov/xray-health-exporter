@@ -1,6 +1,7 @@
 package tunnel
 
 import (
+	"bytes"
 	"encoding/base64"
 	"encoding/json"
 	"net"
@@ -34,6 +35,9 @@ func TestCreateShareLinkConfig(t *testing.T) {
 		{"vmess_url", "vmess://" + uuid + "@example.com:443?type=ws&security=tls&encryption=auto", "vmess", "example.com:443", "tls", "example.com"},
 		{"vmess_cipher_url", "vmess://auto:" + uuid + "@example.com:443?type=ws&security=tls", "vmess", "example.com:443", "tls", "example.com"},
 		{"vmess_grpc", vmessTestLink(`{"add":"example.com","port":443,"id":"` + uuid + `","aid":0,"net":"grpc","path":"service","tls":"tls"}`), "vmess", "example.com:443", "tls", "example.com"},
+		{"hysteria2", "hysteria2://secret@example.com:443?sni=tls.example.com&obfs=salamander&obfs-password=ob&mport=20000-30000", "hysteria", "example.com:443", "tls", "tls.example.com"},
+		{"hy2_alias", "hy2://secret@example.com:443", "hysteria", "example.com:443", "tls", "example.com"},
+		{"wireguard", "wireguard://" + base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{1}, 32)) + "@example.com:51820?publickey=" + base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{2}, 32)) + "&address=10.0.0.2%2F32", "wireguard", "example.com:51820", "", ""},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -105,7 +109,7 @@ func TestShareLinkRejectsUnsupportedOrMalformedInput(t *testing.T) {
 		"https://example.com", "trojan://example.com:443", "trojan://secret@example.com:0", "trojan://secret@example.com:65536",
 		"trojan://secret@example.com:443?security=madeup", "trojan://secret@example.com:443?type=ws&type=tcp", "trojan://secret@example.com:443?allowInsecure=true", "trojan://secret@example.com:443?insecure=invalid", "trojan://secret@example.com:443?unknown=1", "trojan://secret@example.com:443?type=grpc", "trojan://secret@example.com:443?security=reality", "trojan://a:b@example.com:443", "trojan://secret@example.com:443/path", "trojan://secret@example.com:443?path=%zz",
 		"ss://aes-128-gcm:secret@example.com:8388?plugin=obfs-local", "ss://aes-128-gcm:@example.com:8388", "ss://not-base64@example.com:8388", "ss://not-base64", "ss://" + base64.StdEncoding.EncodeToString([]byte("missing-fields")),
-		"vmess://not-base64", vmessTestLink(`null`), vmessTestLink(`[]`), vmessTestLink(`{"add":"example.com","port":443}`), vmessTestLink(`{"add":"example.com","port":443,"id":"id","aid":64}`), vmessTestLink(`{"add":"example.com","port":443,"id":"id","type":"http"}`), vmessTestLink(`{"add":"example.com","port":443,"id":"id","net":"kcp","path":"seed"}`), vmessTestLink(`{"add":"example.com","port":443,"id":"id","unexpected":true}`), vmessTestLink(`{"add":"example.com","port":443,"id":"id","unknown":"value"}`),
+		"vmess://not-base64", vmessTestLink(`null`), vmessTestLink(`[]`), vmessTestLink(`{"add":"example.com","port":443}`), vmessTestLink(`{"add":"example.com","port":443,"id":"id","aid":64}`), vmessTestLink(`{"add":"example.com","port":443,"id":"id","unexpected":true}`), vmessTestLink(`{"add":"example.com","port":443,"id":"id","unknown":"value"}`),
 		"vmess://id@example.com:443?scy=madeup", "vmess://id:password@example.com:443",
 	}
 	for _, link := range tests {
@@ -261,24 +265,35 @@ func TestVMessRejectsUnsupportedCipherForms(t *testing.T) {
 	}
 }
 
-func TestVMessKCPAliasesRejectSeed(t *testing.T) {
-	const uuid = "00000000-0000-4000-8000-000000000001"
-	for _, network := range []string{"kcp", "mkcp"} {
-		for _, link := range []string{
-			"vmess://" + uuid + "@example.com:443?type=" + network + "&path=required-seed",
-			vmessTestLink(`{"add":"example.com","port":443,"id":"` + uuid + `","net":"` + network + `","path":"required-seed"}`),
-		} {
-			if _, _, err := CreateShareLinkConfig(link, 1080); err == nil {
-				t.Fatalf("accepted %s seed", network)
-			}
+func TestVMessKCPSeedPreserved(t *testing.T) {
+	const uuid = "00000000-0000-0000-0000-000000000001"
+	for _, tc := range []struct {
+		link         string
+		header, seed string
+		masks        int
+	}{
+		{"vmess://" + uuid + "@example.com:443?type=kcp&path=required-seed", "", "required-seed", 1},
+		{"vmess://" + uuid + "@example.com:443?type=mkcp&seed=required-seed", "", "required-seed", 1},
+		{vmessTestLink("{\"add\":\"example.com\",\"port\":443,\"id\":\"" + uuid + "\",\"net\":\"kcp\",\"path\":\"required-seed\",\"type\":\"srtp\"}"), "srtp", "required-seed", 2},
+	} {
+		masks := udpMasks(t, tunnelStreamSettings(t, tc.link))
+		if len(masks) != tc.masks {
+			t.Fatalf("%s: got %d masks (%v), want %d", tc.link, len(masks), masks, tc.masks)
 		}
-		for _, link := range []string{
-			"vmess://" + uuid + "@example.com:443?type=" + network,
-			vmessTestLink(`{"add":"example.com","port":443,"id":"` + uuid + `","net":"` + network + `"}`),
-		} {
-			if _, _, err := CreateShareLinkConfig(link, 1080); err != nil {
-				t.Fatalf("unseeded %s rejected: %v", network, err)
-			}
+		seedMask := masks[0]["settings"].(map[string]interface{})
+		if seedMask["header"] != "" || seedMask["value"] != tc.seed {
+			t.Fatalf("%s: seed lost: %v", tc.link, masks)
 		}
+		if tc.header == "" {
+			continue
+		}
+		headerMask := masks[1]["settings"].(map[string]interface{})
+		if headerMask["header"] != tc.header || headerMask["value"] != "" {
+			t.Fatalf("%s: header disguise lost: %v", tc.link, masks)
+		}
+	}
+	conflicting := vmessTestLink("{\"add\":\"example.com\",\"port\":443,\"id\":\"" + uuid + "\",\"net\":\"kcp\",\"path\":\"seed\",\"seed\":\"other\"}")
+	if _, _, err := CreateShareLinkConfig(conflicting, 1080); err == nil {
+		t.Fatal("accepted conflicting KCP seed parameters")
 	}
 }

@@ -14,6 +14,8 @@ import (
 )
 
 // ParseVLESSURL parses a VLESS URL into a VLESSConfig.
+// ParseVLESSURL parses a VLESS URL into a VLESSConfig. Parameters the parser
+// does not know are rejected: a link is never monitored with options dropped.
 func ParseVLESSURL(vlessURL string) (*VLESSConfig, error) {
 	u, err := url.Parse(vlessURL)
 	if err != nil {
@@ -48,6 +50,17 @@ func ParseVLESSURL(vlessURL string) (*VLESSConfig, error) {
 		if len(values) > 1 {
 			return nil, fmt.Errorf("duplicate VLESS query parameter %q", key)
 		}
+		if !vlessQueryParameters[key] {
+			return nil, fmt.Errorf("unsupported VLESS query parameter %q", key)
+		}
+	}
+	if err := rejectInsecureTLS(query); err != nil {
+		return nil, err
+	}
+	switch encoding := query.Get("packetEncoding"); encoding {
+	case "", "packet", "xudp":
+	default:
+		return nil, fmt.Errorf("unsupported VLESS packetEncoding %q", encoding)
 	}
 
 	config.Type = query.Get("type")
@@ -104,6 +117,8 @@ func ParseVLESSURL(vlessURL string) (*VLESSConfig, error) {
 	config.Authority = query.Get("authority")
 	config.Host = query.Get("host")
 	config.Path = query.Get("path")
+	config.HeaderType = strings.ToLower(strings.TrimSpace(query.Get("headerType")))
+	config.Seed = query.Get("seed")
 
 	if config.Security == "tls" || config.Security == "reality" {
 		if config.SNI == "" {
@@ -147,6 +162,11 @@ func ParseVLESSURL(vlessURL string) (*VLESSConfig, error) {
 			return nil, err
 		}
 	case "kcp":
+		switch config.HeaderType {
+		case "", "none", "srtp", "utp", "wechat-video", "dtls", "wireguard", "dns":
+		default:
+			return nil, fmt.Errorf("unsupported VLESS headerType %q for kcp transport", config.HeaderType)
+		}
 		config.KCPMTU, err = parseUint32Parameter(query, "mtu")
 		if err != nil {
 			return nil, err
@@ -155,6 +175,18 @@ func ParseVLESSURL(vlessURL string) (*VLESSConfig, error) {
 		if err != nil {
 			return nil, err
 		}
+	case "tcp":
+		switch config.HeaderType {
+		case "", "none", "http":
+		default:
+			return nil, fmt.Errorf("unsupported VLESS headerType %q for tcp transport", config.HeaderType)
+		}
+	}
+	if config.Seed != "" && config.Type != "kcp" {
+		return nil, fmt.Errorf("seed is only supported for kcp transport")
+	}
+	if config.HeaderType != "" && config.HeaderType != "none" && config.Type != "tcp" && config.Type != "kcp" {
+		return nil, fmt.Errorf("headerType is only supported for tcp and kcp transports")
 	}
 
 	config.FinalMask, err = parseJSONObjectParameter(query, "fm")
@@ -163,6 +195,36 @@ func ParseVLESSURL(vlessURL string) (*VLESSConfig, error) {
 	}
 
 	return config, nil
+}
+
+// vlessQueryParameters lists every query parameter understood by the share-link
+// parser. Unknown parameters are rejected instead of being silently dropped.
+var vlessQueryParameters = map[string]bool{
+	"type": true, "security": true, "encryption": true, "flow": true,
+	"sni": true, "peer": true, "fp": true, "pbk": true, "sid": true, "pqv": true, "spx": true,
+	"alpn": true, "ech": true, "pcs": true, "vcn": true,
+	"serviceName": true, "authority": true, "host": true, "path": true,
+	"mode": true, "multiMode": true, "extra": true,
+	"mtu": true, "tti": true, "seed": true, "headerType": true, "fm": true,
+	"allowInsecure": true, "insecure": true, "allow_insecure": true, "packetEncoding": true,
+}
+
+// rejectInsecureTLS refuses links that ask for certificate verification to be
+// turned off; the exporter never runs a weaker TLS stack than its users.
+func rejectInsecureTLS(query url.Values) error {
+	for _, key := range []string{"allowInsecure", "insecure", "allow_insecure"} {
+		if !query.Has(key) {
+			continue
+		}
+		enabled, err := strconv.ParseBool(query.Get(key))
+		if err != nil {
+			return fmt.Errorf("invalid %s boolean", key)
+		}
+		if enabled {
+			return fmt.Errorf("insecure TLS is unsupported; use certificate pinning (pcs/vcn)")
+		}
+	}
+	return nil
 }
 
 func splitCommaSeparated(value string) []string {
@@ -267,6 +329,7 @@ func CreateXrayConfig(vlessConfig *VLESSConfig, socksPort int) ([]byte, error) {
 }
 
 // CreateStreamSettings builds the streamSettings map for a VLESS config.
+// CreateStreamSettings builds the streamSettings map for a VLESS config.
 func CreateStreamSettings(vlessConfig *VLESSConfig) map[string]interface{} {
 	streamSettings := map[string]interface{}{
 		"network": vlessConfig.Type,
@@ -278,9 +341,7 @@ func CreateStreamSettings(vlessConfig *VLESSConfig) map[string]interface{} {
 
 	if vlessConfig.Type == "tcp" {
 		streamSettings["rawSettings"] = map[string]interface{}{
-			"header": map[string]interface{}{
-				"type": "none",
-			},
+			"header": tcpHeaderSettings(vlessConfig),
 		}
 	}
 
@@ -349,6 +410,9 @@ func CreateStreamSettings(vlessConfig *VLESSConfig) map[string]interface{} {
 			kcpSettings["tti"] = *vlessConfig.KCPTTI
 		}
 		streamSettings["kcpSettings"] = kcpSettings
+		if masks := withMkcpLegacyMasks(streamSettings["finalmask"], vlessConfig.Seed, vlessConfig.HeaderType); masks != nil {
+			streamSettings["finalmask"] = masks
+		}
 	}
 
 	if vlessConfig.Security == "reality" {
@@ -394,6 +458,81 @@ func CreateStreamSettings(vlessConfig *VLESSConfig) map[string]interface{} {
 	}
 
 	return streamSettings
+}
+
+// tcpHeaderSettings builds the TCP header authenticator: an HTTP request
+// obfuscation for headerType=http, otherwise the no-op header.
+func tcpHeaderSettings(vlessConfig *VLESSConfig) map[string]interface{} {
+	if vlessConfig.HeaderType != "http" {
+		return map[string]interface{}{"type": "none"}
+	}
+	path := splitCommaSeparated(vlessConfig.Path)
+	if len(path) == 0 {
+		path = []string{"/"}
+	}
+	request := map[string]interface{}{
+		"version": "1.1",
+		"method":  "GET",
+		"path":    path,
+	}
+	if host := splitCommaSeparated(vlessConfig.Host); len(host) > 0 {
+		request["headers"] = map[string]interface{}{"Host": host}
+	}
+	return map[string]interface{}{"type": "http", "request": request}
+}
+
+// mkcpHeaderMasks maps a share-link headerType to the mkcp-legacy header name
+// used by finalmask.
+var mkcpHeaderMasks = map[string]string{
+	"dns":          "dns",
+	"dtls":         "dtls",
+	"srtp":         "srtp",
+	"utp":          "utp",
+	"wechat-video": "wechat",
+	"wireguard":    "wireguard",
+}
+
+// withMkcpLegacyMasks adds the mKCP seed and header disguise as UDP masks. The
+// core ignores the legacy kcpSettings seed and header, finalmask carries them
+// on the wire. A mask supplied through fm wins. It returns nil when there is
+// nothing to add.
+func withMkcpLegacyMasks(finalMask interface{}, seed, headerType string) interface{} {
+	header := mkcpHeaderMasks[headerType]
+	if seed == "" && header == "" {
+		return nil
+	}
+	masks := map[string]interface{}{}
+	if finalMask != nil {
+		if err := json.Unmarshal(finalMask.(json.RawMessage), &masks); err != nil {
+			return nil
+		}
+	}
+	if hasUDPMask(masks, "mkcp-legacy") {
+		return nil
+	}
+	// Seed first, header last: the last mask is the outermost on the wire.
+	if seed != "" {
+		appendUDPMask(masks, map[string]interface{}{"type": "mkcp-legacy", "settings": map[string]interface{}{"header": "", "value": seed}})
+	}
+	if header != "" {
+		appendUDPMask(masks, map[string]interface{}{"type": "mkcp-legacy", "settings": map[string]interface{}{"header": header, "value": ""}})
+	}
+	return masks
+}
+
+func hasUDPMask(masks map[string]interface{}, kind string) bool {
+	udp, _ := masks["udp"].([]interface{})
+	for _, raw := range udp {
+		if mask, ok := raw.(map[string]interface{}); ok && mask["type"] == kind {
+			return true
+		}
+	}
+	return false
+}
+
+func appendUDPMask(masks map[string]interface{}, mask map[string]interface{}) {
+	udp, _ := masks["udp"].([]interface{})
+	masks["udp"] = append(udp, mask)
 }
 
 // StartXray parses the JSON config and starts an Xray core instance.
@@ -490,8 +629,9 @@ func LoadXrayConfigJSON(data []byte, socksPort int) ([]byte, MetricLabels, error
 }
 
 // ExtractMetricLabelsFromXrayConfig extracts Prometheus metric labels from
-// the first outbound of a raw Xray JSON config. Supports VLESS/VMess (vnext)
-// and Trojan/Shadowsocks (servers).
+// the first outbound of a raw Xray JSON config. Supports VLESS/VMess (vnext),
+// Trojan/Shadowsocks (servers), Hysteria and MASQUE (flat address and port),
+// and WireGuard (first peer endpoint).
 func ExtractMetricLabelsFromXrayConfig(raw map[string]interface{}) MetricLabels {
 	labels := MetricLabels{}
 
@@ -526,6 +666,22 @@ func ExtractMetricLabelsFromXrayConfig(raw map[string]interface{}) MetricLabels 
 					if addr != "" && port > 0 {
 						labels.Server = net.JoinHostPort(addr, strconv.Itoa(int(port)))
 					}
+				}
+			}
+		}
+		// Hysteria and MASQUE: flat address and port
+		if labels.Server == "" {
+			if addr, _ := settings["address"].(string); addr != "" {
+				if port, _ := settings["port"].(float64); port > 0 {
+					labels.Server = net.JoinHostPort(addr, strconv.Itoa(int(port)))
+				}
+			}
+		}
+		// WireGuard: peers[0].endpoint
+		if labels.Server == "" {
+			if peers, ok := settings["peers"].([]interface{}); ok && len(peers) > 0 {
+				if peer, ok := peers[0].(map[string]interface{}); ok {
+					labels.Server, _ = peer["endpoint"].(string)
 				}
 			}
 		}

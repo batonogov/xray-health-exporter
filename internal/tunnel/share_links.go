@@ -12,12 +12,18 @@ import (
 
 // CreateShareLinkConfig converts a supported share link into an exporter-owned
 // Xray configuration. External Shadowsocks plugins are deliberately unsupported.
+// CreateShareLinkConfig converts a supported share link into an exporter-owned
+// Xray configuration. External Shadowsocks plugins are deliberately unsupported.
 func CreateShareLinkConfig(link string, socksPort int) ([]byte, MetricLabels, error) {
 	var outbound map[string]interface{}
 	var err error
 	switch {
 	case strings.HasPrefix(link, "trojan://"):
 		outbound, err = parseTrojanLink(link)
+	case strings.HasPrefix(link, "hysteria2://"), strings.HasPrefix(link, "hy2://"):
+		outbound, err = parseHysteria2Link(link)
+	case strings.HasPrefix(link, "wireguard://"), strings.HasPrefix(link, "wg://"):
+		outbound, err = parseWireguardLink(link)
 	case strings.HasPrefix(link, "ss://"):
 		outbound, err = parseShadowsocksLink(link)
 	case strings.HasPrefix(link, "vmess://"):
@@ -73,17 +79,15 @@ func parseShareURL(link string) (*url.URL, error) {
 
 // shareStreamSettings reuses the validated VLESS transport representation; the
 // synthetic identity is never emitted in the resulting outbound configuration.
+// shareStreamSettings reuses the validated VLESS transport representation; the
+// synthetic identity is never emitted in the resulting outbound configuration.
 func shareStreamSettings(u *url.URL, defaultSecurity string) (map[string]interface{}, error) {
 	clone := *u
 	clone.Scheme = "vless"
-	clone.User = url.User("00000000-0000-4000-8000-000000000001")
+	clone.User = url.User("00000000-0000-0000-0000-000000000001")
 	q := clone.Query()
-	allowed := map[string]bool{}
-	for _, k := range strings.Fields("type security sni peer fp pbk sid pqv spx alpn ech pcs vcn serviceName authority host path mode multiMode extra mtu tti fm allowInsecure insecure encryption aid scy") {
-		allowed[k] = true
-	}
 	for k := range q {
-		if !allowed[k] {
+		if !vlessQueryParameters[k] && k != "scy" && k != "aid" {
 			return nil, fmt.Errorf("unsupported share-link query option %q", k)
 		}
 	}
@@ -93,18 +97,11 @@ func shareStreamSettings(u *url.URL, defaultSecurity string) (map[string]interfa
 	if q.Get("security") == "" {
 		q.Set("security", defaultSecurity)
 	}
-	// Xray removed allowInsecure. Never silently ignore requests to disable TLS verification.
-	for _, key := range []string{"allowInsecure", "insecure"} {
-		if q.Has(key) {
-			enabled, err := strconv.ParseBool(q.Get(key))
-			if err != nil {
-				return nil, fmt.Errorf("invalid %s boolean", key)
-			}
-			if enabled {
-				return nil, fmt.Errorf("insecure TLS is unsupported; use certificate pinning (pcs/vcn)")
-			}
-		}
-	}
+	// The cipher and alterId were consumed by the VMess parser; they are not
+	// transport options.
+	q.Del("scy")
+	q.Del("aid")
+	q.Del("encryption")
 	clone.RawQuery = q.Encode()
 	cfg, err := ParseVLESSURL(clone.String())
 	if err != nil {
@@ -212,16 +209,13 @@ func parseVMessLink(link string) (map[string]interface{}, error) {
 		values[key] = value
 	}
 	allowed := map[string]bool{}
-	for _, key := range strings.Fields("v ps add port id aid scy net type host path tls sni alpn fp insecure allowInsecure vcn pcs serviceName authority mode pbk sid") {
+	for _, key := range strings.Fields("v ps add port id aid scy net type host path seed tls sni alpn fp insecure allowInsecure vcn pcs serviceName authority mode pbk sid") {
 		allowed[key] = true
 	}
 	for key := range fields {
 		if !allowed[key] {
 			return nil, fmt.Errorf("unsupported VMess field %q", key)
 		}
-	}
-	if values["type"] != "" && values["type"] != "none" {
-		return nil, fmt.Errorf("VMess transport header disguise is unsupported")
 	}
 	if values["add"] == "" || values["id"] == "" {
 		return nil, fmt.Errorf("VMess server and ID are required")
@@ -232,11 +226,13 @@ func parseVMessLink(link string) (map[string]interface{}, error) {
 		switch key {
 		case "net":
 			q.Set("type", value)
+		case "type":
+			q.Set("headerType", value)
 		case "tls":
 			if value != "" {
 				q.Set("security", value)
 			}
-		case "sni", "alpn", "fp", "insecure", "allowInsecure", "vcn", "pcs", "host", "path", "serviceName", "authority", "mode", "pbk", "sid", "aid", "scy":
+		case "sni", "alpn", "fp", "insecure", "allowInsecure", "vcn", "pcs", "host", "path", "seed", "serviceName", "authority", "mode", "pbk", "sid", "aid", "scy":
 			if value != "" {
 				q.Set(key, value)
 			}
@@ -246,8 +242,28 @@ func parseVMessLink(link string) (map[string]interface{}, error) {
 		q.Set("serviceName", values["path"])
 		q.Del("path")
 	}
+	if err := moveKcpSeed(q); err != nil {
+		return nil, err
+	}
 	u.RawQuery = q.Encode()
 	return parseVMessURL(u.String())
+}
+
+// moveKcpSeed maps the mKCP seed: VMess links carry it in path, other clients
+// in seed.
+func moveKcpSeed(q url.Values) error {
+	if q.Get("type") != "kcp" && q.Get("type") != "mkcp" {
+		return nil
+	}
+	if q.Get("path") == "" {
+		return nil
+	}
+	if seed := q.Get("seed"); seed != "" && seed != q.Get("path") {
+		return fmt.Errorf("conflicting VMess KCP seed parameters")
+	}
+	q.Set("seed", q.Get("path"))
+	q.Del("path")
+	return nil
 }
 
 func parseVMessURL(link string) (map[string]interface{}, error) {
@@ -256,11 +272,10 @@ func parseVMessURL(link string) (map[string]interface{}, error) {
 		return nil, err
 	}
 	q := u.Query()
-	// Check after JSON conversion so transport aliases and URI links use the
-	// same validation instead of silently discarding a required KCP seed.
-	if (q.Get("type") == "kcp" || q.Get("type") == "mkcp") && q.Get("path") != "" {
-		return nil, fmt.Errorf("VMess KCP seed is unsupported")
+	if err := moveKcpSeed(q); err != nil {
+		return nil, err
 	}
+	u.RawQuery = q.Encode()
 	if q.Get("scy") != "" && q.Get("encryption") != "" && q.Get("scy") != q.Get("encryption") {
 		return nil, fmt.Errorf("conflicting VMess cipher parameters")
 	}

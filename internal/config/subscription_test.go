@@ -63,7 +63,7 @@ func TestSubscriptionResponseErrors(t *testing.T) {
 		{"oversized", strings.Repeat(" ", maxSubscriptionBytes+1), 200},
 		{"invalid-json", "{broken", 200}, {"empty-json", "[]", 200},
 		{"no-outbound", "{\"remarks\":\"a\"}", 200},
-		{"unsupported", "hysteria2://password@example.com", 200}, {"http-error", "", 403},
+		{"unsupported", "tuic://password@example.com", 200}, {"http-error", "", 403},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -286,6 +286,32 @@ func TestClashRejectsUnsupportedOptions(t *testing.T) {
 	}
 }
 
+func TestTextSubscriptionSkipsUnsupportedProtocols(t *testing.T) {
+	body := "vless://11111111-1111-4111-8111-111111111111@example.com:443?type=tcp#one\n" +
+		"tuic://id:pass@example.com:443?sni=example.com\n" +
+		"masque://engage.cloudflareclient.com:2408\n" +
+		"hysteria2://secret@example.com:443\n" +
+		"wireguard://" + base64.StdEncoding.EncodeToString([]byte("secretsecretsecretsecretsecretse")) + "@example.com:51820?publickey=x\n"
+	result, err := parseSubscriptionResult([]byte(base64.StdEncoding.EncodeToString([]byte(body))), "text")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(result.Tunnels) != 3 || result.Skipped != 2 {
+		t.Fatalf("got %d tunnels, %d skipped", len(result.Tunnels), result.Skipped)
+	}
+	for i, scheme := range []string{"vless://", "hysteria2://", "wireguard://"} {
+		if !strings.HasPrefix(result.Tunnels[i].URL, scheme) {
+			t.Fatalf("tunnel %d is %q, want %s", i, result.Tunnels[i].URL, scheme)
+		}
+	}
+	if _, err := parseSubscriptionResult([]byte("tuic://only@example.com:443"), "text"); err == nil {
+		t.Fatal("accepted a subscription without a single supported server")
+	}
+	if _, err := parseSubscriptionResult([]byte("not a share link"), "text"); err == nil {
+		t.Fatal("accepted a malformed entry")
+	}
+}
+
 func TestSubscriptionContextDeadline(t *testing.T) {
 	ctx, cancel := context.WithDeadline(context.Background(), time.Now().Add(-time.Second))
 	defer cancel()
@@ -302,7 +328,7 @@ func TestSubscriptionNamesDoNotExposeCredentials(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got[0].Name != "host.example:8388" || got[1].Name != "Named" {
+	if got.Tunnels[0].Name != "host.example:8388" || got.Tunnels[1].Name != "Named" {
 		t.Fatalf("unsafe names: %+v", got)
 	}
 }

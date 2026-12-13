@@ -62,6 +62,8 @@ type VLESSConfig struct {
 	MultiMode            bool
 	Host                 string
 	Path                 string
+	HeaderType           string
+	Seed                 string
 	KCPMTU               *uint32
 	KCPTTI               *uint32
 	Extra                json.RawMessage

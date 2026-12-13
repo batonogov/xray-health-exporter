@@ -9,7 +9,7 @@ This file is the canonical source of agent guidance. `CLAUDE.md` is a thin point
 
 ## Project overview
 
-Prometheus exporter on **Go 1.27+** for monitoring Xray-core tunnels. Supports VLESS/VMess/Trojan/Shadowsocks URLs, native Xray JSON configs (`xray_config_file`), and subscription URLs for automatic server fetching. Uses **embedded Xray-core** (`github.com/xtls/xray-core`) as a library — it does **not** spawn an external process. For each tunnel a local SOCKS5 inbound is raised, and health checks run through it.
+Prometheus exporter on **Go 1.27+** for monitoring Xray-core tunnels. Supports VLESS/VMess/Trojan/Shadowsocks/Hysteria2/WireGuard share URLs
 
 Three selectable check methods per tunnel via `check_method`: `http` (default, GET + accepted status), `ip` (IP-echo through the proxy compared to the host's real public IP), `download` (≥ `download_min_size` bytes received). The `http` method accepts status `200`, `301`, `302`, or `307`; `ip` and `download` require status `200`. Latency is **TTFB** (time to first byte) in all methods, instrumented via `net/http/httptrace`.
 
@@ -79,8 +79,9 @@ See [`docs/architecture.md`](./docs/architecture.md) for the full package map, k
 - **`WaitForSOCKSPort`** gives Xray time to start before the first check; respect it in new check paths.
 - **Hot reload** compares old vs new tunnels; unchanged instances are reused. Do **not** recreate an Xray instance unnecessarily — ports can conflict. Metrics of removed tunnels are cleaned via `CleanupRemovedTunnelMetrics`.
 - **`xray_config_file`**: the full JSON is loaded, but its `log` and `inbounds` sections are replaced with exporter-controlled settings (including one local SOCKS5 inbound). Other top-level sections, including `outbounds`, are preserved. Runtime support is limited to protocols and transports registered by the Xray-core version pinned in `go.mod`.
-- **VLESS share links**: accepted transports are `tcp`/`raw`, `xhttp`/`splithttp`, `grpc`, `ws`/`websocket`, `httpupgrade`, and `kcp`/`mkcp`. Legacy `http`/`h2`/`h3` aliases normalize to XHTTP `stream-one`; unsupported transports, security values, duplicate query parameters, and malformed JSON parameters are rejected.
+- **VLESS share links**: accepted transports are `tcp`/`raw`, `xhttp`/`splithttp`, `grpc`, `ws`/`websocket`, `httpupgrade`, and `kcp`/`mkcp`. Legacy `http`/`h2`/`h3` aliases normalize to XHTTP `stream-one`; unsupported transports, security values, unknown, duplicate, or malformed query parameters are rejected. TCP `headerType=http` builds an HTTP header authenticator from `host`/`path`. mKCP `seed`/`headerType` are emitted as `finalmask.udp` `mkcp-legacy` masks: the pinned core ignores the legacy `kcpSettings` `seed`/`header` fields.
 - **Subscriptions**: text/Base64 share links, native Xray JSON single/array configs, and a supported subset of Clash proxy lists. Each source refreshes independently; intervals and new sources apply on hot reload. Failed refreshes retain last-good state in memory; empty/invalid responses are errors. Unchanged instances are reused. RUN_ONCE fails on any subscription error.
+- **Share links beyond VLESS**: `hysteria2://`/`hy2://` and `wireguard://`/`wg://` become native `hysteria` and `wireguard` outbounds. Text-subscription entries with a protocol the exporter cannot convert are skipped and counted in `xray_subscription_skipped_servers`; a response without a supported server is an error. `TestShareLinksCarryTrafficThroughPinnedCore` pushes real traffic through every transport on loopback: run it after bumping xray-core.
 - **`/metrics`** can be protected by Basic Auth (`METRICS_PROTECTED=true`); credentials are compared via `crypto/subtle.ConstantTimeCompare`. `/health` is always open (for k8s probes).
 - **Pushgateway push** is complementary: the pull `/metrics` endpoint stays available; push runs only on the leader (fail-closed via the `xray_exporter_leader` gauge).
 

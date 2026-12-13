@@ -99,6 +99,8 @@ The URL parser follows the current Xray share-link proposal:
 | REALITY | `pbk`, `sid`, `pqv`, `spx` |
 | Additional | `fm` (FinalMask JSON), `packetEncoding` (accepted, affects UDP relay only), `allowInsecure`/`insecure`/`allow_insecure` (`0` only) |
 
+The embedded core refuses VLESS without TLS or REALITY when the server is a public IP address, and accepts it for private addresses and domains. `--check-config` reports that verdict before anything is started.
+
 Legacy `type=http`, `h2`, and `h3` links are normalized to XHTTP `stream-one`. For TLS and REALITY, `sni` defaults to the server address and `fp` defaults to `chrome`; REALITY requires `pbk`. The parser validates the presence of UUID and address, the port range, duplicate parameters, positive mKCP integers, and JSON-valued `extra`/`fm` before Xray starts. Unknown query parameters are rejected.
 
 TCP `headerType=http` builds an HTTP header authenticator from `host` and `path`; without it a server that expects an HTTP request first closes the connection. mKCP `seed` and `headerType` are emitted as `finalmask.udp` `mkcp-legacy` masks because the pinned core ignores the legacy `kcpSettings` `seed` and `header` fields; a mask supplied through `fm` wins.

@@ -21,8 +21,24 @@ Prometheus exporter для мониторинга туннелей Xray-core.
 - Автоматическое распределение SOCKS портов
 - Индивидуальные настройки для каждого туннеля
 - Опциональные Pushgateway, Kubernetes leader election и однократный запуск
+- Записи подписок изолированы: битая ссылка не скрывает соседние серверы и учитывается отдельно по причинам
+- `--version` и `--check-config`: посмотреть сборку и проверить конфигурацию без запуска
 
 > Документация в `main` описывает текущий исходный код. Для установленного бинарного файла или Docker-образа используйте README соответствующего release tag; новые возможности могут ещё не входить в `latest`. Версия приложения в Helm chart обновляется отдельно.
+
+## Как это работает
+
+Xray-core встроен как библиотеку: нет sidecar и лишнего процесса, за которым надо следить. У каждого туннеля свой инстанс Xray с локальным SOCKS5 inbound на `127.0.0.1`. Чекер отправляет запрос через этот inbound, поэтому туннель считается рабочим, только когда реальный трафик вернулся через прокси.
+
+```mermaid
+flowchart LR
+  C["config.yaml<br/>ссылки и подписки"] --> P["приём конфигурации<br/>статические туннели строгие,<br/>записи подписок изолированы"]
+  P --> X1["Инстанс Xray 1<br/>SOCKS5 127.0.0.1:1080"]
+  P --> X2["Инстанс Xray N<br/>SOCKS5 127.0.0.1:108N"]
+  X1 --> K["чекер<br/>http, ip, download"]
+  X2 --> K
+  K --> M["/metrics и /health"]
+```
 
 ## Установка
 
@@ -40,6 +56,14 @@ chmod +x xray-health-exporter-linux-arm64
 # Linux arm (32-bit)
 wget https://github.com/batonogov/xray-health-exporter/releases/latest/download/xray-health-exporter-linux-arm
 chmod +x xray-health-exporter-linux-arm
+```
+
+К каждому бинарнику прилагается файл `.sha256`:
+
+```bash
+wget https://github.com/batonogov/xray-health-exporter/releases/latest/download/xray-health-exporter-linux-amd64.sha256
+sha256sum -c xray-health-exporter-linux-amd64.sha256
+./xray-health-exporter-linux-amd64 --version
 ```
 
 **Docker:**
@@ -92,6 +116,7 @@ tunnels:
 ```bash
 # Docker
 docker run --rm \
+  --read-only --cap-drop=ALL --security-opt=no-new-privileges \
   -v $(pwd)/config.yaml:/app/config.yaml:ro \
   -p 127.0.0.1:9273:9273 \
   ghcr.io/batonogov/xray-health-exporter:latest
@@ -117,6 +142,9 @@ CONFIG_FILE=./config.yaml go run ./cmd/exporter
 - `xray_tunnel_http_status{name, server, security, sni}` - HTTP статус код при проверке
 - `xray_tunnel_error_total{name, server, security, sni, reason}` - счётчик ошибок по категориям
 - `xray_exporter_leader` - 1 если этот инстанс активно опрашивает туннели (лидер или leader election выключен), 0 иначе
+- `xray_subscription_up{name}` - 1, пока у источника есть принятый ответ и последний refresh прошёл успешно
+- `xray_subscription_skipped_servers{name, reason}` - записи подписок, которые экспортер не наблюдает, по причинам
+- `xray_exporter_tunnels_configured` - число туннелей под наблюдением
 
 Полный список метрик, типов, labels, bucket-ов и причин ошибок приведён в [`docs/metrics.md`](docs/metrics.md).
 
@@ -181,7 +209,7 @@ tunnels:
 
 **Параметры туннеля:**
 - `name` (опционально) - имя для логов и метрик. Для статических туннелей используется адрес сервера либо `tunnel-port-N`, если адрес недоступен; у подписок есть имена из ответа и генерируемые значения
-- `url` - ссылка VLESS, VMess, Trojan или Shadowsocks (взаимоисключающе с `xray_config_file`)
+- `url` - ссылка VLESS, VMess, Trojan, Shadowsocks, Hysteria2 или WireGuard (взаимоисключающе с `xray_config_file`)
 - `xray_config_file` - путь к нативному Xray JSON-конфигу (взаимоисключающе с `url`). Экспортёр заменяет секции `log` и `inbounds` своими настройками; остальные секции верхнего уровня, включая `outbounds`, сохраняются
 - `check_url` (опционально) - URL для проверки доступности
 - `check_interval` (опционально) - интервал между проверками
@@ -201,6 +229,7 @@ tunnels:
 - `update_interval` (опционально) - положительный интервал обновления каждого источника (по умолчанию `1h`)
 - `timeout` (опционально) - положительный таймаут запроса (по умолчанию `30s`)
 - `format` (опционально) - `auto` (по умолчанию), `text`, `xray` или `clash`
+- `max_servers` (опционально) - максимум серверов из одного ответа (по умолчанию `500`); лишние пропускаются с причиной `limit`
 - `headers` / `user_agent` (опционально) - заголовки запроса и User-Agent
 
 VLESS URL разбираются по актуальному share-link формату Xray. Поддерживаются транспорты `tcp`/`raw`, `xhttp`/`splithttp`, `grpc`, `ws`/`websocket`, `httpupgrade` и `kcp`/`mkcp`. Старые `type=http`, `h2` и `h3` преобразуются в XHTTP `stream-one`. Поддерживаются параметры `encryption`, `flow`, TCP `headerType`/`host`/`path`, XHTTP `host`/`path`/`mode`/`extra`, gRPC `serviceName`/`authority`/`mode`/`multiMode`, WebSocket `host`/`path`/`heartbeatPeriod` и HTTPUpgrade `host`/`path`, mKCP `seed`/`headerType`/`mtu`/`tti`, `fm` (FinalMask), TLS `sni`/`fp`/`alpn`/`ech`/`pcs`/`vcn`/`cs` и REALITY `pbk`/`sid`/`pqv`/`spx`. Ссылки из 3x-ui и Remnawave принимаются как есть. Неизвестные параметры запроса отклоняются: туннель никогда не проверяется с молча отброшенными опциями. Ссылки Hysteria2 принимают `sni`, `alpn`, `fp`, `ech`, `vcn`, `pinSHA256`, `obfs`, `obfs-password`, `mport` и `fm`; ссылки WireGuard принимают `publickey`, `presharedkey`, `address`, `allowedips`, `mtu`, `reserved`, `keepalive` и `dns`. Правила валидации и значения по умолчанию приведены в [`docs/configuration.md`](docs/configuration.md).
@@ -223,7 +252,7 @@ VLESS URL разбираются по актуальному share-link форм
 Доступны три метода проверки, настраиваемые для каждого туннеля через `check_method` (или глобально через `defaults.check_method`):
 
 - **`http`** (по умолчанию) - GET-запрос к `check_url`; успешны статусы `200`, `301`, `302` и `307`.
-- **`ip`** - GET-запрос к сервису со статусом `200`; текст ответа через прокси сравнивается с прямым ответом хоста. Сейчас сравниваются строки без проверки формата IP: сервис должен возвращать IP обычным текстом. Это эвристика; одинаковый внешний IP возможен и у работающего прокси.
+- **`ip`** - запрос к IP-echo сервису через прокси со статусом `200`, затем ответ сравнивается с прямым ответом хоста. Оба ответа должны быть IP-адресами; тело без IP-адреса проваливает проверку.
 - **`download`** - Ответ должен иметь статус `200`; затем через прокси загружается не менее `download_min_size` байт за `download_timeout`.
 
 Все три метода измеряют latency успешной проверки как TTFB (time to first byte). Точное поведение описано в [`docs/check-methods.md`](docs/check-methods.md).
@@ -277,11 +306,22 @@ tunnels:
 4. Выводит все метрики в **stdout** в Prometheus text-exposition формате.
 5. Останавливает все туннели и завершается.
 
-**Код выхода:** `0` если все туннели работают, `1` если хотя бы один недоступен или произошла ошибка.
+**Код выхода:** `0` если все туннели работают, `1` если хотя бы один недоступен или произошла ошибка. stdout содержит только метрики, журнал пишется в stderr.
 
 ```bash
 RUN_ONCE=true CONFIG_FILE=./config.yaml go run ./cmd/exporter
 ```
+
+**Проверить конфигурацию без запуска:**
+
+```bash
+./xray-health-exporter --check-config -config ./config.yaml
+# configuration OK: 3 tunnels (1 from subscriptions), 1 subscription entries skipped
+```
+
+Команда загружает YAML, один раз скачивает каждую подписку и собирает Xray-конфигурацию каждого туннеля встроенным ядром, ничего не запуская. Битый статический туннель даёт код `1`; битая запись подписки сообщается и пропускается.
+
+**Флаги командной строки:** `-config <file>` (по умолчанию `$CONFIG_FILE`, затем `/app/config.yaml`), `--check-config`, `--version`.
 
 Ошибки загрузки или инициализации завершают RUN_ONCE до вывода метрик. Метрики состояния подписок `xray_subscription_*` заполняются только в daemon-режиме.
 
@@ -377,40 +417,26 @@ scrape_configs:
 ```
 
 Примеры алертов:
+Готовые правила алертов лежат в [`examples/alerts/xray-health-exporter.yml`](examples/alerts/xray-health-exporter.yml) и проверяются `promtool` в CI. Подключите их в Prometheus:
 
 ```yaml
-groups:
-  - name: xray
-    rules:
-      # Туннель не работает
-      - alert: XrayTunnelDown
-        expr: xray_tunnel_up == 0
-        for: 5m
-        labels:
-          severity: critical
-        annotations:
-          summary: "Туннель {{ $labels.name }} не работает"
-          description: "Туннель {{ $labels.name }} ({{ $labels.server }}, {{ $labels.security }}) не работает более 5 минут"
+rule_files:
+  - /etc/prometheus/rules/*.yml
+```
 
-      # Высокая задержка
-      - alert: XrayHighLatency
-        expr: xray_tunnel_latency_seconds > 2
-        for: 10m
-        labels:
-          severity: warning
-        annotations:
-          summary: "Высокая задержка на {{ $labels.name }}"
-          description: "Туннель {{ $labels.name }} имеет задержку {{ $value }}s (порог: 2s)"
+| Алерт | Когда срабатывает |
+| --- | --- |
+| `XrayTunnelDown` | туннель недоступен 5 минут |
+| `XrayHighLatency` | TTFB выше 2 секунд 10 минут |
+| `XraySubscriptionFailing` | у подписки 15 минут нет свежих данных |
+| `XraySubscriptionSkippedServers` | в подписке есть записи, которые экспортер не наблюдает |
+| `XrayExporterAbsent` | экспортер не опрашивается 10 минут |
 
-      # Туннель давно не проверялся
-      - alert: XrayNoRecentCheck
-        expr: (time() - xray_tunnel_last_success_timestamp) > 300
-        for: 5m
-        labels:
-          severity: warning
-        annotations:
-          summary: "{{ $labels.name }} давно не проверялся"
-          description: "Туннель {{ $labels.name }} не проверялся успешно {{ $value }}s"
+Чтобы увидеть всё на одном экране, `examples/docker-compose` поднимает экспортер вместе с Prometheus, правилами алертов и Grafana с предзагруженным дашбордом:
+
+```bash
+cp examples/docker-compose/exporter/config.example.yaml examples/docker-compose/exporter/config.yaml
+docker compose -f examples/docker-compose/docker-compose.yml up -d --build
 ```
 
 ## Grafana Dashboard
@@ -424,6 +450,7 @@ groups:
 - **Check Results** — частота успешных и неуспешных проверок по туннелям
 - **HTTP Status Codes** — распределение HTTP-кодов ответов
 - **Last Success** — время с последней успешной проверки по туннелям
+- **Подписки и ошибки** — источники в строю и проблемные, пропущенные серверы по причинам, ошибки перезагрузки, ошибки туннелей по причинам
 
 **Импорт:**
 
@@ -449,6 +476,9 @@ go tool cover -html=coverage.out
 
 # Локальная сборка
 task build
+
+# Всё, что запускает CI, включая линтер
+task ci-test
 ```
 
 ### 🔄 CI/CD
@@ -457,6 +487,8 @@ task build
 - 🧪 Запуск всех тестов при каждом PR
 - 📊 Проверка покрытия кода (минимум 80%)
 - 🔬 Линтинг (`golangci-lint`) и `govulncheck`
+- Правила алертов проверяются `promtool`
+- Релизный образ собирается и проходит дымовой тест
 - 🔍 Проверка форматирования кода
 - 🏗️ Проверка сборки
 - 💬 Автоматический комментарий с результатами в PR

@@ -21,8 +21,24 @@ Prometheus exporter for monitoring Xray-core tunnels.
 - Automatic SOCKS port allocation
 - Per-tunnel settings
 - Optional Pushgateway delivery, Kubernetes leader election, and one-shot execution
+- Subscription entries are isolated: a broken link never hides the servers next to it and is counted per reason
+- `--version` and `--check-config` to inspect a build and dry-run a configuration
 
 > Documentation on `main` describes the current source. For an installed binary or Docker image, use the README at its release tag; new features may not yet be in `latest`. The Helm chart updates its application version separately.
+
+## How it works
+
+Xray-core is embedded as a library: there is no sidecar and no extra process to supervise. Every tunnel gets its own Xray instance with a local SOCKS5 inbound on `127.0.0.1`. The checker sends its request through that inbound, so a tunnel counts as up only when real traffic comes back through the proxy.
+
+```mermaid
+flowchart LR
+  C["config.yaml<br/>share links, subscriptions"] --> P["admission<br/>static tunnels fail fast,<br/>subscription entries isolated"]
+  P --> X1["Xray instance 1<br/>SOCKS5 127.0.0.1:1080"]
+  P --> X2["Xray instance N<br/>SOCKS5 127.0.0.1:108N"]
+  X1 --> K["checker<br/>http, ip, download"]
+  X2 --> K
+  K --> M["/metrics and /health"]
+```
 
 ## Installation
 
@@ -40,6 +56,14 @@ chmod +x xray-health-exporter-linux-arm64
 # Linux arm (32-bit)
 wget https://github.com/batonogov/xray-health-exporter/releases/latest/download/xray-health-exporter-linux-arm
 chmod +x xray-health-exporter-linux-arm
+```
+
+Each binary ships with a `.sha256` file:
+
+```bash
+wget https://github.com/batonogov/xray-health-exporter/releases/latest/download/xray-health-exporter-linux-amd64.sha256
+sha256sum -c xray-health-exporter-linux-amd64.sha256
+./xray-health-exporter-linux-amd64 --version
 ```
 
 **Docker:**
@@ -92,6 +116,7 @@ See [config.example.yaml](config.example.yaml) for a full example.
 ```bash
 # Docker
 docker run --rm \
+  --read-only --cap-drop=ALL --security-opt=no-new-privileges \
   -v $(pwd)/config.yaml:/app/config.yaml:ro \
   -p 127.0.0.1:9273:9273 \
   ghcr.io/batonogov/xray-health-exporter:latest
@@ -117,6 +142,9 @@ All `xray_tunnel_*` metrics contain labels `name`, `server`, `security`, and `sn
 - `xray_tunnel_http_status{name, server, security, sni}` - HTTP status code from the check
 - `xray_tunnel_error_total{name, server, security, sni, reason}` - categorized error counter
 - `xray_exporter_leader` - 1 if this instance is actively probing tunnels (leader or leader election is disabled), 0 otherwise
+- `xray_subscription_up{name}` - 1 while the source has an accepted response and its latest refresh succeeded
+- `xray_subscription_skipped_servers{name, reason}` - subscription entries the exporter does not monitor, by reason
+- `xray_exporter_tunnels_configured` - number of tunnels currently monitored
 
 See [`docs/metrics.md`](docs/metrics.md) for the authoritative metric list, types, labels, buckets, and error reasons.
 
@@ -181,7 +209,7 @@ tunnels:
 
 **Tunnel parameters:**
 - `name` (optional) - tunnel name for logs and metrics. Static tunnels use the server endpoint, or `tunnel-port-N` if unavailable; subscriptions use response metadata or generated names
-- `url` - VLESS, VMess, Trojan, or Shadowsocks URL (mutually exclusive with `xray_config_file`)
+- `url` - VLESS, VMess, Trojan, Shadowsocks, Hysteria2, or WireGuard share URL (mutually exclusive with `xray_config_file`)
 - `xray_config_file` - path to a native Xray JSON config (mutually exclusive with `url`). The exporter replaces its `log` and `inbounds` sections with exporter-controlled settings; other top-level sections, including `outbounds`, are preserved
 - `check_url` (optional) - URL for availability checks
 - `check_interval` (optional) - interval between checks
@@ -201,6 +229,7 @@ tunnels:
 - `update_interval` (optional) - positive refresh interval per source (default: `1h`)
 - `timeout` (optional) - positive request timeout (default: `30s`)
 - `format` (optional) - `auto` (default), `text`, `xray`, or `clash`
+- `max_servers` (optional) - maximum servers taken from one response (default: `500`); entries above it are skipped with reason `limit`
 - `headers` / `user_agent` (optional) - custom request headers and User-Agent
 
 VLESS URLs follow the current Xray share-link format. Supported transports are `tcp`/`raw`, `xhttp`/`splithttp`, `grpc`, `ws`/`websocket`, `httpupgrade`, and `kcp`/`mkcp`. Legacy `type=http`, `h2`, and `h3` are converted to XHTTP `stream-one`. Supported parameters include `encryption`, `flow`, TCP `headerType`/`host`/`path`, XHTTP `host`/`path`/`mode`/`extra`, gRPC `serviceName`/`authority`/`mode`/`multiMode`, WebSocket `host`/`path`/`heartbeatPeriod` and HTTPUpgrade `host`/`path`, mKCP `seed`/`headerType`/`mtu`/`tti`, `fm` (FinalMask), TLS `sni`/`fp`/`alpn`/`ech`/`pcs`/`vcn`/`cs`, and REALITY `pbk`/`sid`/`pqv`/`spx`. Links exported by 3x-ui and Remnawave are accepted as they are. Unknown query parameters are rejected, so a tunnel is never monitored with options silently dropped. Hysteria2 links accept `sni`, `alpn`, `fp`, `ech`, `vcn`, `pinSHA256`, `obfs`, `obfs-password`, `mport`, and `fm`; WireGuard links accept `publickey`, `presharedkey`, `address`, `allowedips`, `mtu`, `reserved`, `keepalive`, and `dns`. See [`docs/configuration.md`](docs/configuration.md) for validation rules and defaults.
@@ -222,7 +251,7 @@ VLESS URLs follow the current Xray share-link format. Supported transports are `
 Three health-check methods are available, configurable per tunnel via `check_method` (or globally via `defaults.check_method`):
 
 - **`http`** (default) - GET the `check_url`; status `200`, `301`, `302`, or `307` passes.
-- **`ip`** - GET an IP-echo service through the proxy with status `200`, then compare its response text with the direct host response. The current implementation compares strings without validating IP syntax: use a plain-text IP service. This is a heuristic; a working proxy can share the host's public IP.
+- **`ip`** - GET an IP-echo service through the proxy with status `200`, then compare its answer with the direct host response. Both answers must be IP addresses; a body that is not one fails the check.
 - **`download`** - Require status `200`, then download at least `download_min_size` bytes through the proxy within `download_timeout`.
 
 All three methods measure successful-check latency as TTFB (time to first byte). See [`docs/check-methods.md`](docs/check-methods.md) for exact pass/fail behavior.
@@ -276,11 +305,22 @@ Set `RUN_ONCE=true` to execute a single check cycle and exit — useful for CI p
 4. Prints all metrics to **stdout** in Prometheus text-exposition format.
 5. Stops all tunnels and exits.
 
-**Exit code:** `0` if all tunnels are up, `1` if any tunnel is down or an error occurred.
+**Exit code:** `0` if all tunnels are up, `1` if any tunnel is down or an error occurred. Stdout carries metrics only; the log goes to stderr.
 
 ```bash
 RUN_ONCE=true CONFIG_FILE=./config.yaml go run ./cmd/exporter
 ```
+
+**Check a configuration without running it:**
+
+```bash
+./xray-health-exporter --check-config -config ./config.yaml
+# configuration OK: 3 tunnels (1 from subscriptions), 1 subscription entries skipped
+```
+
+It loads the YAML, fetches every subscription once and builds the Xray configuration of every tunnel with the embedded core, without starting anything. A broken static tunnel exits with `1`; a broken subscription entry is reported and skipped.
+
+**Command-line flags:** `-config <file>` (default: `$CONFIG_FILE`, then `/app/config.yaml`), `--check-config`, `--version`.
 
 Loading or initialization failures exit RUN_ONCE before metrics are printed. Subscription status metrics (`xray_subscription_*`) are populated only in daemon mode.
 
@@ -376,40 +416,26 @@ scrape_configs:
 ```
 
 Alert examples:
+Ready-made alerting rules live in [`examples/alerts/xray-health-exporter.yml`](examples/alerts/xray-health-exporter.yml) and are validated with `promtool` in CI. Point Prometheus at them:
 
 ```yaml
-groups:
-  - name: xray
-    rules:
-      # Tunnel is down
-      - alert: XrayTunnelDown
-        expr: xray_tunnel_up == 0
-        for: 5m
-        labels:
-          severity: critical
-        annotations:
-          summary: "Tunnel {{ $labels.name }} is down"
-          description: "Tunnel {{ $labels.name }} ({{ $labels.server }}, {{ $labels.security }}) has been down for more than 5 minutes"
+rule_files:
+  - /etc/prometheus/rules/*.yml
+```
 
-      # High latency
-      - alert: XrayHighLatency
-        expr: xray_tunnel_latency_seconds > 2
-        for: 10m
-        labels:
-          severity: warning
-        annotations:
-          summary: "High latency on {{ $labels.name }}"
-          description: "Tunnel {{ $labels.name }} has latency of {{ $value }}s (threshold: 2s)"
+| Alert | Fires when |
+| --- | --- |
+| `XrayTunnelDown` | a tunnel is down for 5 minutes |
+| `XrayHighLatency` | time to first byte stays above 2s for 10 minutes |
+| `XraySubscriptionFailing` | a subscription has no fresh data for 15 minutes |
+| `XraySubscriptionSkippedServers` | a subscription has entries the exporter cannot monitor |
+| `XrayExporterAbsent` | no exporter is scraped for 10 minutes |
 
-      # Tunnel not checked recently
-      - alert: XrayNoRecentCheck
-        expr: (time() - xray_tunnel_last_success_timestamp) > 300
-        for: 5m
-        labels:
-          severity: warning
-        annotations:
-          summary: "{{ $labels.name }} has not been checked recently"
-          description: "Tunnel {{ $labels.name }} has not been successfully checked for {{ $value }}s"
+To see everything on one screen, `examples/docker-compose` starts the exporter with Prometheus, the alert rules and Grafana with the dashboard preloaded:
+
+```bash
+cp examples/docker-compose/exporter/config.example.yaml examples/docker-compose/exporter/config.yaml
+docker compose -f examples/docker-compose/docker-compose.yml up -d --build
 ```
 
 ## Grafana Dashboard
@@ -423,6 +449,7 @@ A ready-to-use Grafana dashboard is available in the [`grafana/dashboard.json`](
 - **Check Results** — success/failure check rate per tunnel
 - **HTTP Status Codes** — HTTP response code distribution over time
 - **Last Success** — time since last successful health check per tunnel
+- **Subscriptions and Errors** — sources up and failing, skipped servers by reason, reload errors, tunnel errors by reason
 
 **Import:**
 
@@ -448,6 +475,9 @@ go tool cover -html=coverage.out
 
 # Local build
 task build
+
+# Everything CI runs, including the linter
+task ci-test
 ```
 
 ### CI/CD
@@ -456,6 +486,8 @@ task build
 - All tests run on every PR
 - Code coverage check (minimum 80%)
 - Linting (`golangci-lint`) and `govulncheck`
+- Alert rules validated with `promtool`
+- Release image built and smoke-tested
 - Code formatting check
 - Build check
 - Automatic comment with results in PR

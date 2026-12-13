@@ -18,7 +18,7 @@ Fetches an IP-echo service (`ip_check_url`, default `https://api.ipify.org?forma
 - Pass: status is 200 and the trimmed response body differs from the trimmed direct response.
 - Fail: a non-200 status, identical response bodies, or a request/read error.
 
-The current implementation compares strings, reading at most 256 bytes, and does not validate that either response is an IP address. Use a service that returns a plain-text IP, not JSON or HTML. Identical public IPs can also occur when the proxy shares the host’s egress; this check is a heuristic, not proof that traffic bypassed the proxy.
+Both answers are read up to 256 bytes and parsed with `netip.ParseAddr`; a response that is not an IP address fails the check, and the 4-in-6 spelling of an address counts as the same address. Use a service that returns a plain-text IP, not JSON or HTML. Identical public IPs can also occur when the proxy shares the host’s egress; this check is a heuristic, not proof that traffic bypassed the proxy.
 
 In daemon mode, the direct response is resolved once at startup using `IP_CHECK_URL` (or the built-in default), independently of YAML defaults and per-tunnel URLs. It is not periodically refreshed. If startup lookup fails, each `ip` check retries using that tunnel’s `ip_check_url`. RUN_ONCE uses the latter path for every tunnel. The direct retry has its own 30-second timeout, in addition to the proxied request timeout.
 

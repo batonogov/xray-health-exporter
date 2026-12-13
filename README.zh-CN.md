@@ -21,8 +21,24 @@ English | [Русский](README.ru.md) | [فارسی](README.fa.md) | [简体�
 - 自动分配 SOCKS 端口
 - 按隧道进行设置
 - 可选的 Pushgateway 推送、Kubernetes leader 选举以及一次性执行模式
+- 订阅条目相互隔离：坏链接不会掩盖相邻服务器，并按原因单独计数
+- `--version` 和 `--check-config`：查看构建信息、不运行即可检查配置
 
 > `main` 分支上的文档描述的是当前源代码。对于已安装的二进制文件或 Docker 镜像，请使用其发布标签处的 README；新功能可能尚未包含在 `latest` 中。Helm chart 会单独更新其应用版本。
+
+## 工作原理
+
+Xray-core 以库的形式内嵌，没有 sidecar，也没有额外进程需要照看。每条隧道都有自己的 Xray 实例，并在 `127.0.0.1` 上开一个本地 SOCKS5 入站。检查器通过这个入站发送请求，因此只有真实流量经由代理返回时，隧道才算正常。
+
+```mermaid
+flowchart LR
+  C["config.yaml<br/>分享链接与订阅"] --> P["配置接纳<br/>静态隧道快速失败，<br/>订阅条目相互隔离"]
+  P --> X1["Xray 实例 1<br/>SOCKS5 127.0.0.1:1080"]
+  P --> X2["Xray 实例 N<br/>SOCKS5 127.0.0.1:108N"]
+  X1 --> K["检查器<br/>http、ip、download"]
+  X2 --> K
+  K --> M["/metrics 与 /health"]
+```
 
 ## 安装
 
@@ -40,6 +56,14 @@ chmod +x xray-health-exporter-linux-arm64
 # Linux arm (32-bit)
 wget https://github.com/batonogov/xray-health-exporter/releases/latest/download/xray-health-exporter-linux-arm
 chmod +x xray-health-exporter-linux-arm
+```
+
+每个二进制文件都附带 `.sha256` 校验文件：
+
+```bash
+wget https://github.com/batonogov/xray-health-exporter/releases/latest/download/xray-health-exporter-linux-amd64.sha256
+sha256sum -c xray-health-exporter-linux-amd64.sha256
+./xray-health-exporter-linux-amd64 --version
 ```
 
 **Docker：**
@@ -92,6 +116,7 @@ tunnels:
 ```bash
 # Docker
 docker run --rm \
+  --read-only --cap-drop=ALL --security-opt=no-new-privileges \
   -v $(pwd)/config.yaml:/app/config.yaml:ro \
   -p 127.0.0.1:9273:9273 \
   ghcr.io/batonogov/xray-health-exporter:latest
@@ -121,6 +146,9 @@ CONFIG_FILE=./config.yaml go run ./cmd/exporter
 - `xray_tunnel_http_status{name, server, security, sni}` - 检测返回的 HTTP 状态码
 - `xray_tunnel_error_total{name, server, security, sni, reason}` - 按类别统计的错误计数器
 - `xray_exporter_leader` - 若此实例正在主动探测隧道则为 1（主节点或已禁用主节点选举），否则为 0
+- `xray_subscription_up{name}` - 来源已有接受的响应且最近一次刷新成功时为 1
+- `xray_subscription_skipped_servers{name, reason}` - 导出器不监控的订阅条目数，按原因区分
+- `xray_exporter_tunnels_configured` - 当前监控的隧道数量
 
 权威的指标列表、类型、标签、桶和错误原因请参见 [`docs/metrics.md`](docs/metrics.md)。
 
@@ -185,7 +213,7 @@ tunnels:
 
 **隧道参数：**
 - `name`（可选）- 用于日志和指标的隧道名称。静态隧道使用服务器端点，不可用时使用 `tunnel-port-N`；订阅使用响应元数据或生成的名称
-- `url` - VLESS、VMess、Trojan 或 Shadowsocks URL（与 `xray_config_file` 互斥）
+- `url` - VLESS、VMess、Trojan、Shadowsocks、Hysteria2 或 WireGuard 分享链接（与 `xray_config_file` 互斥）
 - `xray_config_file` - 原生 Xray JSON 配置的路径（与 `url` 互斥）。导出器会用其控制的设置替换其中的 `log` 和 `inbounds` 部分；其他顶层部分（包括 `outbounds`）将保留
 - `check_url`（可选）- 用于可用性检查的 URL
 - `check_interval`（可选）- 检查之间的间隔
@@ -205,6 +233,7 @@ tunnels:
 - `update_interval`（可选）- 每个来源的正数刷新间隔（默认：`1h`）
 - `timeout`（可选）- 正数请求超时时间（默认：`30s`）
 - `format`（可选）- `auto`（默认）、`text`、`xray` 或 `clash`
+- `max_servers`（可选）- 单个响应最多接受的服务器数量（默认 `500`）；超出的条目以 `limit` 为原因跳过
 - `headers` / `user_agent`（可选）- 自定义请求头和 User-Agent
 
 VLESS URL 遵循当前的 Xray 分享链接格式。支持的传输方式有 `tcp`/`raw`、`xhttp`/`splithttp`、`grpc`、`ws`/`websocket`、`httpupgrade` 和 `kcp`/`mkcp`。旧的 `type=http`、`h2` 和 `h3` 会被转换为 XHTTP `stream-one`。支持的参数包括 `encryption`、`flow`、TCP 的 `headerType`/`host`/`path`、XHTTP 的 `host`/`path`/`mode`/`extra`、gRPC 的 `serviceName`/`authority`/`mode`/`multiMode`、WebSocket 的 `host`/`path`/`heartbeatPeriod` 和 HTTPUpgrade 的 `host`/`path`、mKCP 的 `seed`/`headerType`/`mtu`/`tti`、`fm`（FinalMask）、TLS 的 `sni`/`fp`/`alpn`/`ech`/`pcs`/`vcn`/`cs`，以及 REALITY 的 `pbk`/`sid`/`pqv`/`spx`。3x-ui 和 Remnawave 导出的链接可直接使用。未知的查询参数会被拒绝，因此隧道绝不会在选项被静默丢弃的情况下被监控。Hysteria2 链接接受 `sni`、`alpn`、`fp`、`ech`、`vcn`、`pinSHA256`、`obfs`、`obfs-password`、`mport` 和 `fm`；WireGuard 链接接受 `publickey`、`presharedkey`、`address`、`allowedips`、`mtu`、`reserved`、`keepalive` 和 `dns`。验证规则和默认值请参阅 [`docs/configuration.md`](docs/configuration.md)。
@@ -226,7 +255,7 @@ VLESS URL 遵循当前的 Xray 分享链接格式。支持的传输方式有 `tc
 提供三种健康检测方法，可通过 `check_method` 按隧道配置（或通过 `defaults.check_method` 全局配置）：
 
 - **`http`**（默认）- 对 `check_url` 发起 GET 请求；状态码为 `200`、`301`、`302` 或 `307` 即视为通过。
-- **`ip`** - 通过代理 GET 一个 IP 回显服务并要求状态码 `200`，然后将其响应文本与主机直连响应进行比较。当前实现仅比较字符串，不校验 IP 语法：请使用纯文本 IP 服务。这是一种启发式方法；正常工作的代理可能与主机共享同一公网 IP。
+- **`ip`** - 通过代理以状态 `200` 请求 IP 回显服务，再将其响应与主机直连响应比较。两个响应都必须是 IP 地址；不是 IP 的响应会导致检查失败。
 - **`download`** - 要求状态码 `200`，然后在 `download_timeout` 时间内通过代理下载至少 `download_min_size` 字节。
 
 三种方法均以 TTFB（首字节时间）度量成功检测的延迟。确切的通过/失败行为请参阅 [`docs/check-methods.md`](docs/check-methods.md)。
@@ -282,11 +311,22 @@ The data is empty — there is no Markdown fragment to translate.
 4. 以 Prometheus 文本暴露格式将所有指标打印到 **stdout**。
 5. 停止所有隧道并退出。
 
-**退出码：** 所有隧道正常时为 `0`，任一隧道不可用或发生错误时为 `1`。
+**退出码：** 所有隧道正常时为 `0`，任一隧道不可用或发生错误时为 `1`。 stdout 只包含指标，日志写入 stderr。
 
 ```bash
 RUN_ONCE=true CONFIG_FILE=./config.yaml go run ./cmd/exporter
 ```
+
+**不运行即可检查配置：**
+
+```bash
+./xray-health-exporter --check-config -config ./config.yaml
+# configuration OK: 3 tunnels (1 from subscriptions), 1 subscription entries skipped
+```
+
+它会加载 YAML、获取每个订阅一次，并用内嵌核心构建每条隧道的 Xray 配置，但不启动任何东西。静态隧道损坏时以 `1` 退出；损坏的订阅条目会被报告并跳过。
+
+**命令行参数：** `-config <file>`（默认：`$CONFIG_FILE`，其次 `/app/config.yaml`）、`--check-config`、`--version`。
 
 加载或初始化失败会在指标打印前使 RUN_ONCE 退出。订阅状态指标（`xray_subscription_*`）仅在守护进程模式下填充。
 
@@ -384,40 +424,26 @@ scrape_configs:
 ```
 
 告警示例：
+现成的告警规则位于 [`examples/alerts/xray-health-exporter.yml`](examples/alerts/xray-health-exporter.yml)，并在 CI 中用 `promtool` 校验。在 Prometheus 中引用它们：
 
 ```yaml
-groups:
-  - name: xray
-    rules:
-      # 隧道已断开
-      - alert: XrayTunnelDown
-        expr: xray_tunnel_up == 0
-        for: 5m
-        labels:
-          severity: critical
-        annotations:
-          summary: "Tunnel {{ $labels.name }} is down"
-          description: "Tunnel {{ $labels.name }} ({{ $labels.server }}, {{ $labels.security }}) has been down for more than 5 minutes"
+rule_files:
+  - /etc/prometheus/rules/*.yml
+```
 
-      # 高延迟
-      - alert: XrayHighLatency
-        expr: xray_tunnel_latency_seconds > 2
-        for: 10m
-        labels:
-          severity: warning
-        annotations:
-          summary: "High latency on {{ $labels.name }}"
-          description: "Tunnel {{ $labels.name }} has latency of {{ $value }}s (threshold: 2s)"
+| 告警 | 触发条件 |
+| --- | --- |
+| `XrayTunnelDown` | 某条隧道不可用超过 5 分钟 |
+| `XrayHighLatency` | TTFB 连续 10 分钟高于 2 秒 |
+| `XraySubscriptionFailing` | 某个订阅 15 分钟没有新数据 |
+| `XraySubscriptionSkippedServers` | 某个订阅存在导出器无法监控的条目 |
+| `XrayExporterAbsent` | 10 分钟内没有任何导出器被抓取 |
 
-      # 隧道最近未检查
-      - alert: XrayNoRecentCheck
-        expr: (time() - xray_tunnel_last_success_timestamp) > 300
-        for: 5m
-        labels:
-          severity: warning
-        annotations:
-          summary: "{{ $labels.name }} has not been checked recently"
-          description: "Tunnel {{ $labels.name }} has not been successfully checked for {{ $value }}s"
+想在同一个界面查看全部内容，`examples/docker-compose` 会一并启动导出器、Prometheus、告警规则以及预置了仪表盘的 Grafana：
+
+```bash
+cp examples/docker-compose/exporter/config.example.yaml examples/docker-compose/exporter/config.yaml
+docker compose -f examples/docker-compose/docker-compose.yml up -d --build
 ```
 
 The data is empty — there is no Markdown fragment to translate.
@@ -433,6 +459,7 @@ The data is empty — there is no Markdown fragment to translate.
 - **Check Results** — 每个隧道的检查成功/失败率
 - **HTTP Status Codes** — HTTP 响应码随时间的分布
 - **Last Success** — 每个隧道自上次成功健康检查以来的时间
+- **订阅与错误** — 正常和异常的来源、按原因统计的跳过服务器、重载错误、按原因统计的隧道错误
 
 **导入：**
 
@@ -458,6 +485,9 @@ go tool cover -html=coverage.out
 
 # 本地构建
 task build
+
+# CI 运行的全部检查，包括 linter
+task ci-test
 ```
 
 ### CI/CD
@@ -466,6 +496,8 @@ task build
 - 每个 PR 都会运行所有测试
 - 代码覆盖率检查（最低 80%）
 - 代码检查（`golangci-lint`）和 `govulncheck`
+- 用 `promtool` 校验告警规则
+- 构建发布镜像并做冒烟测试
 - 代码格式检查
 - 构建检查
 - 在 PR 中自动评论结果

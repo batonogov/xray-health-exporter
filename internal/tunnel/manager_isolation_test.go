@@ -3,12 +3,15 @@ package tunnel
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -264,4 +267,68 @@ func TestStartGuardedTurnsCorePanicIntoError(t *testing.T) {
 	if instance != nil || err == nil || !strings.Contains(err.Error(), "xray panicked: boom") {
 		t.Fatalf("got instance %v, err %v", instance, err)
 	}
+}
+
+type scriptedChecker struct {
+	calls atomic.Int32
+	fail  atomic.Bool
+}
+
+func (c *scriptedChecker) Check(_ *TunnelInstance) CheckResult {
+	c.calls.Add(1)
+	if c.fail.Load() {
+		return CheckResult{Up: false, Err: errors.New("boom")}
+	}
+	return CheckResult{Up: true}
+}
+
+// The log reports state changes. A tunnel that stays down or stays up does
+// not produce a line per check.
+func TestRunTunnelCheckerLogsStateTransitions(t *testing.T) {
+	// The checker goroutine writes while this test polls, so the buffer is
+	// synchronized.
+	logs := &syncBuffer{}
+	previous := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(logs, nil)))
+	t.Cleanup(func() { slog.SetDefault(previous) })
+	checker := &scriptedChecker{}
+	checker.fail.Store(true)
+	ti := &TunnelInstance{Name: "flap", CheckInterval: 20 * time.Millisecond, CheckTimeout: time.Second, MaxBackoff: 100 * time.Millisecond, BackoffMultiplier: 1}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() { defer close(done); RunTunnelChecker(ctx, ti, checker, NewPrometheusMetrics()) }()
+
+	deadline := time.Now().Add(3 * time.Second)
+	for checker.calls.Load() < 4 && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
+	}
+	checker.fail.Store(false)
+	for !strings.Contains(logs.String(), "tunnel recovered") && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
+	}
+	cancel()
+	<-done
+
+	for message, want := range map[string]int{`msg="tunnel DOWN"`: 1, `msg="tunnel recovered"`: 1, `msg="tunnel UP"`: 0} {
+		if got := strings.Count(logs.String(), message); got != want {
+			t.Errorf("%s logged %d times, want %d. Log:\n%s", message, got, want, logs.String())
+		}
+	}
+}
+
+type syncBuffer struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (b *syncBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Write(p)
+}
+
+func (b *syncBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.String()
 }

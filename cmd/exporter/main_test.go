@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/batonogov/xray-health-exporter/internal/checker"
+	"github.com/batonogov/xray-health-exporter/internal/config"
 	"github.com/batonogov/xray-health-exporter/internal/tunnel"
 )
 
@@ -168,4 +169,47 @@ func TestRunProbingReportsStartupFailure(t *testing.T) {
 	if err == nil {
 		t.Fatal("runProbing returned nil for a missing config file")
 	}
+}
+
+func TestParseOptions(t *testing.T) {
+	t.Run("config comes from the environment", func(t *testing.T) {
+		opts, err := parseOptions(nil, func(key string) string {
+			if key == "CONFIG_FILE" {
+				return "/etc/exporter/config.yaml"
+			}
+			return ""
+		})
+		if err != nil || opts.configFile != "/etc/exporter/config.yaml" || opts.showVersion || opts.checkConfig {
+			t.Fatalf("got %+v, %v", opts, err)
+		}
+	})
+	t.Run("built-in default", func(t *testing.T) {
+		opts, err := parseOptions(nil, func(string) string { return "" })
+		if err != nil || opts.configFile != config.DefaultConfigFile {
+			t.Fatalf("got %+v, %v", opts, err)
+		}
+	})
+	t.Run("flags", func(t *testing.T) {
+		opts, err := parseOptions([]string{"-config", "a.yaml", "--version", "--check-config"}, func(string) string { return "" })
+		if err != nil || opts.configFile != "a.yaml" || !opts.showVersion || !opts.checkConfig {
+			t.Fatalf("got %+v, %v", opts, err)
+		}
+	})
+	t.Run("the flag wins over the environment", func(t *testing.T) {
+		opts, err := parseOptions([]string{"-config", "a.yaml"}, func(string) string { return "/from/env.yaml" })
+		if err != nil || opts.configFile != "a.yaml" {
+			t.Fatalf("got %+v, %v", opts, err)
+		}
+	})
+	t.Run("unknown flag", func(t *testing.T) {
+		if _, err := parseOptions([]string{"-bogus"}, func(string) string { return "" }); err == nil {
+			t.Fatal("unknown flag accepted")
+		}
+	})
+	t.Run("stray argument", func(t *testing.T) {
+		_, err := parseOptions([]string{"extra.yaml"}, func(string) string { return "" })
+		if err == nil || !strings.Contains(err.Error(), `unexpected argument "extra.yaml"`) {
+			t.Fatalf("stray argument: %v", err)
+		}
+	})
 }

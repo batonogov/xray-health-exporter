@@ -17,6 +17,7 @@ import (
 	"github.com/batonogov/xray-health-exporter/internal/config"
 	"github.com/batonogov/xray-health-exporter/internal/metrics"
 	"github.com/prometheus/client_golang/prometheus"
+	"github.com/xtls/xray-core/infra/conf"
 )
 
 // TunnelManager manages tunnel instances with thread-safe access.
@@ -104,43 +105,9 @@ func InitTunnel(tunnel *config.Tunnel, socksPort int) (*TunnelInstance, error) {
 		return nil, fmt.Errorf("download_min_size must be positive")
 	}
 
-	var xrayConfigJSON []byte
-	var vlessConfig *VLESSConfig
-	var metricLabels MetricLabels
-
-	if len(tunnel.XrayConfigJSON) > 0 {
-		xrayConfigJSON, metricLabels, err = LoadXrayConfigJSON(tunnel.XrayConfigJSON, socksPort)
-		if err != nil {
-			return nil, err
-		}
-	} else if tunnel.URL != "" && !strings.HasPrefix(tunnel.URL, "vless://") {
-		xrayConfigJSON, metricLabels, err = CreateShareLinkConfig(tunnel.URL, socksPort)
-		if err != nil {
-			return nil, err
-		}
-	} else if tunnel.XrayConfigFile != "" {
-		// xray_config_file mode
-		xrayConfigJSON, metricLabels, err = LoadXrayConfigFile(tunnel.XrayConfigFile, socksPort)
-		if err != nil {
-			return nil, fmt.Errorf("failed to load xray config file: %v", err)
-		}
-	} else {
-		// VLESS URL mode
-		vlessConfig, err = ParseVLESSURL(tunnel.URL)
-		if err != nil {
-			return nil, fmt.Errorf("failed to parse VLESS URL: %v", err)
-		}
-
-		metricLabels = MetricLabels{
-			Server:   fmt.Sprintf("%s:%d", vlessConfig.Address, vlessConfig.Port),
-			Security: vlessConfig.Security,
-			SNI:      vlessConfig.SNI,
-		}
-
-		xrayConfigJSON, err = CreateXrayConfig(vlessConfig, socksPort)
-		if err != nil {
-			return nil, fmt.Errorf("failed to create Xray config: %v", err)
-		}
+	xrayConfigJSON, vlessConfig, metricLabels, err := tunnelConfig(tunnel, socksPort)
+	if err != nil {
+		return nil, err
 	}
 
 	slog.Debug("starting Xray instance", "tunnel", tunnel.Name, "socks_port", socksPort)
@@ -176,6 +143,58 @@ func InitTunnel(tunnel *config.Tunnel, socksPort int) (*TunnelInstance, error) {
 		DownloadTimeout:   downloadTimeout,
 		DownloadMinSize:   downloadMinSize,
 	}, nil
+}
+
+// tunnelConfig builds the exporter-owned Xray configuration of one tunnel for
+// the given local SOCKS port and the labels its metrics carry. Nothing is
+// started.
+func tunnelConfig(tunnel *config.Tunnel, socksPort int) (xrayConfigJSON []byte, vlessConfig *VLESSConfig, metricLabels MetricLabels, err error) {
+	if len(tunnel.XrayConfigJSON) > 0 {
+		xrayConfigJSON, metricLabels, err = LoadXrayConfigJSON(tunnel.XrayConfigJSON, socksPort)
+		if err != nil {
+			return nil, nil, MetricLabels{}, err
+		}
+	} else if tunnel.URL != "" && !strings.HasPrefix(tunnel.URL, "vless://") {
+		xrayConfigJSON, metricLabels, err = CreateShareLinkConfig(tunnel.URL, socksPort)
+		if err != nil {
+			return nil, nil, MetricLabels{}, err
+		}
+	} else if tunnel.XrayConfigFile != "" {
+		xrayConfigJSON, metricLabels, err = LoadXrayConfigFile(tunnel.XrayConfigFile, socksPort)
+		if err != nil {
+			return nil, nil, MetricLabels{}, fmt.Errorf("failed to load xray config file: %v", err)
+		}
+	} else {
+		vlessConfig, err = ParseVLESSURL(tunnel.URL)
+		if err != nil {
+			return nil, nil, MetricLabels{}, fmt.Errorf("failed to parse VLESS URL: %v", err)
+		}
+
+		metricLabels = MetricLabels{
+			Server:   fmt.Sprintf("%s:%d", vlessConfig.Address, vlessConfig.Port),
+			Security: vlessConfig.Security,
+			SNI:      vlessConfig.SNI,
+		}
+
+		xrayConfigJSON, err = CreateXrayConfig(vlessConfig, socksPort)
+		if err != nil {
+			return nil, nil, MetricLabels{}, fmt.Errorf("failed to create Xray config: %v", err)
+		}
+	}
+	return xrayConfigJSON, vlessConfig, metricLabels, nil
+}
+
+// buildXrayConfig runs a generated configuration through the pinned core's
+// loader without creating an instance.
+func buildXrayConfig(configJSON []byte) error {
+	var cfg conf.Config
+	if err := json.Unmarshal(configJSON, &cfg); err != nil {
+		return fmt.Errorf("invalid Xray config: %v", err)
+	}
+	if _, err := cfg.Build(); err != nil {
+		return fmt.Errorf("Xray rejected the config: %v", err)
+	}
+	return nil
 }
 
 // createTunnelInstances creates and starts all tunnel instances from config,
@@ -298,7 +317,11 @@ func StopTunnels(instances []*TunnelInstance) {
 
 // checkAndRecord performs a single health-check through the given checker and
 // records the result via metrics, with appropriate logging.
-func checkAndRecord(ti *TunnelInstance, checker HealthChecker, mu MetricsUpdater) {
+// checkAndRecord runs one check and records its outcome. The log reports
+// state changes: the first failure at error level, steady failures at debug,
+// and the recovery at info. It returns the result and whether the tunnel is
+// down now.
+func checkAndRecord(ti *TunnelInstance, checker HealthChecker, mu MetricsUpdater, wasDown bool) (CheckResult, bool) {
 	result := checker.Check(ti)
 
 	if !result.Up && result.Err != nil {
@@ -309,16 +332,25 @@ func checkAndRecord(ti *TunnelInstance, checker HealthChecker, mu MetricsUpdater
 		if result.Err != nil {
 			slog.Warn("failed to read response body", "tunnel", ti.Name, "error", result.Err)
 		}
-		slog.Info("tunnel UP", "tunnel", ti.Name, "latency", result.Latency.Round(time.Millisecond))
-	} else {
-		if result.Err != nil {
+		if wasDown {
+			slog.Info("tunnel recovered", "tunnel", ti.Name, "latency", result.Latency.Round(time.Millisecond))
+		} else {
+			slog.Debug("tunnel UP", "tunnel", ti.Name, "latency", result.Latency.Round(time.Millisecond))
+		}
+	} else if result.Err != nil {
+		if wasDown {
+			slog.Debug("tunnel DOWN", "tunnel", ti.Name, "error", result.Err)
+		} else {
 			slog.Error("tunnel DOWN", "tunnel", ti.Name, "error", result.Err)
 		}
 	}
 
 	mu.Update(ti.Name, ti.MetricLabels, result)
+	return result, !result.Up
 }
 
+// RunTunnelChecker runs periodic health-checks on a tunnel instance until ctx
+// is canceled. It applies exponential backoff on consecutive failures.
 // RunTunnelChecker runs periodic health-checks on a tunnel instance until ctx
 // is canceled. It applies exponential backoff on consecutive failures.
 func RunTunnelChecker(ctx context.Context, ti *TunnelInstance, checker HealthChecker, mu MetricsUpdater) {
@@ -333,8 +365,12 @@ func RunTunnelChecker(ctx context.Context, ti *TunnelInstance, checker HealthChe
 		return
 	}
 
+	// The first failure counts, so a tunnel that is down from the start backs
+	// off exactly like one that fails later.
 	consecutiveFailures := 0
-	checkAndRecord(ti, checker, mu)
+	if _, down := checkAndRecord(ti, checker, mu, false); down {
+		consecutiveFailures = 1
+	}
 
 	ticker := time.NewTicker(ti.CheckInterval)
 	defer ticker.Stop()
@@ -350,25 +386,13 @@ func RunTunnelChecker(ctx context.Context, ti *TunnelInstance, checker HealthChe
 				ticker.Reset(interval)
 			}
 
-			result := checker.Check(ti)
-			if !result.Up && result.Err != nil {
-				mu.RecordError(ti.Name, ti.MetricLabels, result.Err)
-			}
-			if result.Up {
-				if result.Err != nil {
-					slog.Warn("failed to read response body", "tunnel", ti.Name, "error", result.Err)
-				}
-				slog.Info("tunnel UP", "tunnel", ti.Name, "latency", result.Latency.Round(time.Millisecond))
+			_, down := checkAndRecord(ti, checker, mu, consecutiveFailures > 0)
+			if down {
+				consecutiveFailures++
+			} else {
 				consecutiveFailures = 0
 				ticker.Reset(ti.CheckInterval)
-			} else {
-				if result.Err != nil {
-					slog.Error("tunnel DOWN", "tunnel", ti.Name, "error", result.Err)
-				}
-				consecutiveFailures++
 			}
-
-			mu.Update(ti.Name, ti.MetricLabels, result)
 		}
 	}
 }

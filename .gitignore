@@ -1,4 +1,4 @@
-# Бинарные файлы программ и плагинов
+# Program and plugin binaries
 *.exe
 *.exe~
 *.dll
@@ -6,27 +6,27 @@
 *.dylib
 xray-health-exporter
 
-# Тестовые бинарники, собранные с помощью `go test -c`
+# Test binaries built with `go test -c`
 *.test
 
-# Профили покрытия кода и другие тестовые артефакты
+# Coverage profiles and other test artifacts
 *.out
 coverage.*
 *.coverprofile
 profile.cov
 coverage_report.md
 
-# Директории зависимостей
+# Dependency directories
 # vendor/
 
-# Файлы Go workspace
+# Go workspace files
 go.work
 go.work.sum
 
-# Конфигурационный файл с секретами (используйте config.example.yaml как шаблон)
+# Config file with secrets (use config.example.yaml as a template)
 config.yaml
 
-# Редакторы/IDE
+# Editors and IDEs
 # .idea/
 # .vscode/
 

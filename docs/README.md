@@ -1,6 +1,6 @@
 # Documentation
 
-Deep technical reference for xray-health-exporter. For operational/agent guidance see [`../AGENTS.md`](../AGENTS.md); for user-facing usage see [`../README.md`](../README.md) (English) or [`../README.ru.md`](../README.ru.md) (Russian). The compact LLM index is [`../llms.txt`](../llms.txt).
+(Russian), [`../README.fa.md`](../README.fa.md) (Farsi), or [`../README.zh-CN.md`](../README.zh-CN.md) (Simplified Chinese). The compact LLM index
 
 | Document | Contents |
 |---|---|

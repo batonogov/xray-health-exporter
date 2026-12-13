@@ -1,4 +1,4 @@
-# Игнорируем файлы с примерами
+# Skip files that only hold example placeholders
 .env.example
 *.example
 main_test.go

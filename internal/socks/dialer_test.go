@@ -18,7 +18,7 @@ func TestSOCKS5Dialer(t *testing.T) {
 }
 
 func TestSOCKS5DialContext(t *testing.T) {
-	// Создаем mock SOCKS5 сервер
+	// Start a mock SOCKS5 server
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatalf("failed to create listener: %v", err)
@@ -27,7 +27,7 @@ func TestSOCKS5DialContext(t *testing.T) {
 
 	socksAddr := listener.Addr().String()
 
-	// Запускаем mock SOCKS5 сервер в горутине
+	// Serve the mock SOCKS5 server in a goroutine
 	go func() {
 		for {
 			conn, err := listener.Accept()
@@ -38,24 +38,24 @@ func TestSOCKS5DialContext(t *testing.T) {
 			go func(c net.Conn) {
 				defer c.Close()
 
-				// Читаем SOCKS5 handshake [VER, NMETHODS, METHODS]
+				// Read the SOCKS5 handshake [VER, NMETHODS, METHODS]
 				buf := make([]byte, 3)
 				if _, err := c.Read(buf); err != nil {
 					return
 				}
 
-				// Отвечаем [VER, METHOD]
+				// Reply with [VER, METHOD]
 				if _, err := c.Write([]byte{5, 0}); err != nil {
 					return
 				}
 
-				// Читаем CONNECT request (минимум 4 байта)
+				// Read the CONNECT request (at least 4 bytes)
 				req := make([]byte, 4)
 				if _, err := c.Read(req); err != nil {
 					return
 				}
 
-				// Читаем оставшуюся часть запроса в зависимости от типа адреса
+				// Read the rest of the request, which depends on the address type
 				switch req[3] {
 				case 1: // IPv4
 					c.Read(make([]byte, 4+2))
@@ -67,19 +67,19 @@ func TestSOCKS5DialContext(t *testing.T) {
 					c.Read(make([]byte, 16+2))
 				}
 
-				// Отвечаем успехом: [VER, REP, RSV, ATYP, BIND.ADDR, BIND.PORT]
+				// Reply with success: [VER, REP, RSV, ATYP, BIND.ADDR, BIND.PORT]
 				response := []byte{5, 0, 0, 1, 0, 0, 0, 0, 0, 0}
 				if _, err := c.Write(response); err != nil {
 					return
 				}
 
-				// Теперь соединение установлено, можно передавать данные
+				// The connection is established, relay the payload
 				time.Sleep(100 * time.Millisecond)
 			}(conn)
 		}
 	}()
 
-	// Тестируем диалер
+	// Exercise the dialer
 	dialer := NewSOCKS5Dialer(socksAddr, 5*time.Second)
 
 	ctx := context.Background()
@@ -95,7 +95,7 @@ func TestSOCKS5DialContext(t *testing.T) {
 }
 
 func TestSOCKS5DialContextErrors(t *testing.T) {
-	// Тест с несуществующим прокси
+	// Test with a proxy that does not exist
 	t.Run("proxy connection failed", func(t *testing.T) {
 		dialer := NewSOCKS5Dialer("127.0.0.1:9999", 1*time.Second)
 		ctx := context.Background()
@@ -105,7 +105,7 @@ func TestSOCKS5DialContextErrors(t *testing.T) {
 		}
 	})
 
-	// Тест с невалидным адресом назначения
+	// Test with an invalid destination address
 	t.Run("invalid destination address", func(t *testing.T) {
 		dialer := NewSOCKS5Dialer("127.0.0.1:1080", 1*time.Second)
 		ctx := context.Background()

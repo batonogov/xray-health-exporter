@@ -11,4 +11,4 @@ Deep technical reference is in [`docs/`](./docs/):
 - [docs/metrics.md](./docs/metrics.md) — Prometheus metric reference
 - [docs/check-methods.md](./docs/check-methods.md) — http / ip / download check methods
 
-User-facing docs: [README.md](./README.md) (EN) / [README.ru.md](./README.ru.md) (RU).
+User-facing docs: [README.md](./README.md) (EN) / [README.ru.md](./README.ru.md) (RU) / [README.fa.md](./README.fa.md) (FA) / [README.zh-CN.md](./README.zh-CN.md) (zh-CN).

@@ -20,6 +20,8 @@
 
 - [README (English)](https://github.com/batonogov/xray-health-exporter/blob/main/README.md): install, quick start, config, metrics, Kubernetes HA
 - [README (Russian)](https://github.com/batonogov/xray-health-exporter/blob/main/README.ru.md): Russian user guide
+- [README (Farsi)](https://github.com/batonogov/xray-health-exporter/blob/main/README.fa.md): Persian user guide
+- [README (Simplified Chinese)](https://github.com/batonogov/xray-health-exporter/blob/main/README.zh-CN.md): Simplified Chinese user guide
 - [Configuration example](https://github.com/batonogov/xray-health-exporter/blob/main/config.example.yaml): complete YAML example
 - [Changelog](https://github.com/batonogov/xray-health-exporter/blob/main/CHANGELOG.md): release history
 - [License](https://github.com/batonogov/xray-health-exporter/blob/main/LICENSE): MIT

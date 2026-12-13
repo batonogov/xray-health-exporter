@@ -2,96 +2,96 @@ version: "3"
 
 tasks:
   build:
-    desc: Собрать бинарный файл
+    desc: Build the exporter binary
     cmds:
       - go build -ldflags="-X main.Version=dev -X main.Commit=dev" -o xray-health-exporter ./cmd/exporter
 
   test:
-    desc: Запустить тесты
+    desc: Run tests
     cmds:
       - go test -v -cover ./...
 
   test-race:
-    desc: Запустить тесты с детектором гонок
+    desc: Run tests with the race detector
     cmds:
       - go test -v -race ./...
 
   test-coverage:
-    desc: Запустить тесты с покрытием и сгенерировать отчет
+    desc: Run tests with coverage and print the report
     cmds:
       - go test -coverprofile=coverage.out ./...
       - go tool cover -func=coverage.out
-      - >
-        echo "📊 Для HTML отчета запустите: go tool cover -html=coverage.out"
+      - echo "For an HTML report run: go tool cover -html=coverage.out"
 
   coverage-html:
-    desc: Открыть HTML отчет о покрытии
+    desc: Open the coverage report in a browser
     deps: [test-coverage]
     cmds:
       - go tool cover -html=coverage.out
 
   ci-test:
-    desc: Запустить тесты как в CI (с покрытием и race detector)
+    desc: Run the CI checks locally (format, build, race detector, coverage, lint)
     cmds:
       - go fmt ./...
-      - go build -v -o xray-health-exporter ./cmd/exporter
-      - go test -v -race -coverprofile=coverage.out -covermode=atomic ./...
+      - go build -o xray-health-exporter ./cmd/exporter
+      - go test -race -coverprofile=coverage.out -covermode=atomic ./...
       - go tool cover -func=coverage.out | tail -1
-      - echo "✅ Все проверки CI пройдены!"
-
-  install-hooks:
-    desc: Установить git pre-commit хуки
-    cmds:
-      - pre-commit install
-      - echo "✅ Pre-commit хуки установлены!"
-
-  update-deps:
-    desc: Обновить все Go зависимости до последних версий
-    cmds:
-      - go get -u ./...
-      - go mod tidy
-      - echo "✅ Зависимости обновлены!"
-
-  update-deps-minor:
-    desc: Обновить Go зависимости только в пределах минорных версий
-    cmds:
-      - go get -u=patch ./...
-      - go mod tidy
-      - echo "✅ Зависимости обновлены (только патчи)!"
-
-  tidy:
-    desc: Привести в порядок go.mod и go.sum
-    cmds:
-      - go mod tidy
-      - echo "✅ go.mod приведен в порядок!"
+      - golangci-lint run ./...
+      - echo "All CI checks passed"
 
   lint:
-    desc: Запустить golangci-lint
+    desc: Run golangci-lint
     cmds:
       - golangci-lint run ./...
 
+  install-hooks:
+    desc: Install the git pre-commit hooks
+    cmds:
+      - pre-commit install
+      - echo "pre-commit hooks installed"
+
+  update-deps:
+    desc: Update all Go dependencies to their latest versions
+    cmds:
+      - go get -u ./...
+      - go mod tidy
+      - echo "Dependencies updated"
+
+  update-deps-minor:
+    desc: Update Go dependencies to the latest patch releases
+    cmds:
+      - go get -u=patch ./...
+      - go mod tidy
+      - echo "Dependencies updated (patch releases only)"
+
+  tidy:
+    desc: Tidy go.mod and go.sum
+    cmds:
+      - go mod tidy
+      - echo "go.mod is tidy"
+
   clean:
-    desc: Очистить артефакты сборки
+    desc: Remove build artifacts
     cmds:
       - rm -f xray-health-exporter coverage.txt coverage.out
 
   run:
-    desc: Запустить приложение
+    desc: Run the exporter
     cmds:
       - go run ./cmd/exporter
 
   docker-build:
-    desc: Собрать Docker образ
+    desc: Build the Docker image
     cmds:
       - docker build -t xray-health-exporter .
 
   docker-build-multi:
-    desc: Собрать мультиплатформенный Docker образ
+    desc: Build the multi-platform Docker image
     cmds:
       - docker buildx build --platform linux/amd64,linux/arm64 -t xray-health-exporter .
 
   docker-run:
-    desc: Запустить Docker контейнер
+    desc: Run the Docker container
     deps: [docker-build]
     cmds:
       - docker run --rm -v $(pwd)/config.yaml:/app/config.yaml:ro -p 9273:9273 xray-health-exporter

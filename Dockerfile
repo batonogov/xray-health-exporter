@@ -2,19 +2,19 @@ FROM golang:1.27.5-alpine AS builder
 
 WORKDIR /app
 
-# Копируем файлы go mod
+# Download dependencies first so they are cached independently of the sources
 COPY go.mod go.sum* ./
 RUN go mod download
 
-# Копируем исходный код
+# Copy the sources
 COPY . .
 
-# Сборка
+# Build a static binary
 ARG VERSION=dev
 ARG COMMIT=unknown
 RUN CGO_ENABLED=0 GOOS=linux go build -ldflags="-s -w -X main.Version=${VERSION} -X main.Commit=${COMMIT}" -o xray-health-exporter ./cmd/exporter
 
-# Финальная стадия
+# Runtime image
 FROM alpine:3.25.0
 
 RUN apk --no-cache --no-scripts add ca-certificates && \

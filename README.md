@@ -1,8 +1,9 @@
 # Xray Health Exporter
 
-[🇬🇧 English](README.md) | [🇷🇺 Русский](README.ru.md)
+English | [Русский](README.ru.md) | [فارسی](README.fa.md) | [简体中文](README.zh-CN.md)
 
-[![🧪 Testing](https://github.com/batonogov/xray-health-exporter/actions/workflows/test.yml/badge.svg)](https://github.com/batonogov/xray-health-exporter/actions/workflows/test.yml)
+[![CI](https://github.com/batonogov/xray-health-exporter/actions/workflows/ci.yml/badge.svg)](https://github.com/batonogov/xray-health-exporter/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/batonogov/xray-health-exporter)](https://github.com/batonogov/xray-health-exporter/releases/latest)
 [![Go Version](https://img.shields.io/github/go-mod/go-version/batonogov/xray-health-exporter)](https://go.dev/)
 [![License](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 

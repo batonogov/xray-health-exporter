@@ -31,7 +31,7 @@ task run            # go run ./cmd/exporter
 task docker-build
 ```
 
-GitHub Actions additionally enforces the 80% coverage threshold, runs the `golangci-lint` and `govulncheck` workflows, and builds the Docker image; `task ci-test` does not.
+GitHub Actions additionally enforces the 80% coverage threshold, runs the `golangci-lint` and `govulncheck` workflows, validates the alert rules with `promtool`, builds and smoke-tests the release image, and builds the Docker image; `task ci-test` does not.
 
 Run a single test:
 
@@ -78,6 +78,9 @@ See [`docs/architecture.md`](./docs/architecture.md) for the full package map, k
 - **SOCKS ports** are auto-assigned starting at 1080 (1080, 1081, …). Do not hardcode a port unless a tunnel sets an explicit `socks_port` (validated unique, range 1–65535).
 - **Embedded Xray**: `CreateXrayConfig` builds raw JSON; `StartXray` unmarshals it into `conf.Config`, calls `Build`, creates `core.Instance`, and starts it. Xray config-schema changes can break compatibility — check the pinned version in `go.mod`.
 - **Xray logging**: `StartXray` registers `xrayLogHandler` (`internal/tunnel/xray_log.go`) as the core's global log handler before `config.Build` and again after `core.New`, because the core installs its own stdout logger on package init and on every instance creation. All core messages go through `slog`; `XRAY_LOG_LEVEL` is the threshold. Never log share links or URLs in errors: wrap `net/url` errors with `safeurl.ParseError`.
+- **Command line**: `parseOptions` (`cmd/exporter/main.go`) reads `-config`, `--check-config` and `--version`; the environment fills what flags leave unset. `--check-config` is `tunnel.CheckConfig`: `loadCandidate` (shared with `RUN_ONCE`), then `tunnelConfig` plus `buildXrayConfig` for every tunnel without `core.New`. A panic inside the core becomes an error through `startGuarded`.
+- **Check loop**: `checkAndRecord` returns the result and logs state changes only. The first failed check counts towards backoff like every later one. `checkByIP` compares addresses with `netip.ParseAddr`, never strings.
+- **Examples**: alert rules live in `examples/alerts/xray-health-exporter.yml` and are validated by `promtool` in CI; `examples/docker-compose` runs the exporter with Prometheus and Grafana (the Grafana entrypoint replaces the `${DS_PROMETHEUS}` import placeholder of `grafana/dashboard.json`). Keep the README alert table, the rules file and the dashboard in sync.
 - **`WaitForSOCKSPort`** gives Xray time to start before the first check; respect it in new check paths.
 - **Hot reload** compares old vs new tunnels; unchanged instances are reused. Do **not** recreate an Xray instance unnecessarily — ports can conflict. Metrics of removed tunnels are cleaned via `CleanupRemovedTunnelMetrics`.
 - **`xray_config_file`**: the full JSON is loaded, but its `log` and `inbounds` sections are replaced with exporter-controlled settings (including one local SOCKS5 inbound). Other top-level sections, including `outbounds`, are preserved. Runtime support is limited to protocols and transports registered by the Xray-core version pinned in `go.mod`.

@@ -99,6 +99,8 @@ The URL parser follows the current Xray share-link proposal:
 | REALITY | `pbk`, `sid`, `pqv`, `spx` |
 | Additional | `fm` (FinalMask JSON), `packetEncoding` (accepted, affects UDP relay only), `allowInsecure`/`insecure`/`allow_insecure` (`0` only) |
 
+The embedded core refuses VLESS without TLS or REALITY when the server is a public IP address, and accepts it for private addresses and domains. `--check-config` reports that verdict before anything is started.
+
 Legacy `type=http`, `h2`, and `h3` links are normalized to XHTTP `stream-one`. For TLS and REALITY, `sni` defaults to the server address and `fp` defaults to `chrome`; REALITY requires `pbk`. The parser validates the presence of UUID and address, the port range, duplicate parameters, positive mKCP integers, and JSON-valued `extra`/`fm` before Xray starts. Unknown query parameters are rejected.
 
 TCP `headerType=http` builds an HTTP header authenticator from `host` and `path`; without it a server that expects an HTTP request first closes the connection. mKCP `seed` and `headerType` are emitted as `finalmask.udp` `mkcp-legacy` masks because the pinned core ignores the legacy `kcpSettings` `seed` and `header` fields; a mask supplied through `fm` wins.
@@ -133,3 +135,13 @@ Runtime support for a native JSON config is limited to protocols and transports 
 Duration format: Go duration strings (`30s`, `1m`, `1h30m`). All check intervals, request timeouts, and `max_backoff` must be strictly positive. Invalid values reject startup or hot reload before any checker starts; the previous running configuration is retained on reload errors. `backoff_multiplier` must be finite and at least 1, and `download_min_size` cannot be negative (zero selects the default). At least one tunnel or subscription is required. See [`config.example.yaml`](../config.example.yaml) for a full example.
 
 Native `xray_config_file` paths resolve inside the exporter process/container, not relative to the YAML file. Mount these files separately when using Docker; mounting only `config.yaml` is insufficient. Replace all demo credentials/URLs and remove unused sample entries before starting.
+
+## Command line
+
+| Flag | Effect |
+| --- | --- |
+| `-config <file>` | Configuration file. Default: `$CONFIG_FILE`, then `/app/config.yaml` |
+| `--check-config` | Validate the file, fetch every subscription once and build every tunnel's Xray configuration with the embedded core, then exit. Exit `0` when the configuration is usable, `1` when the YAML or a static tunnel is broken. Unusable subscription entries are reported and skipped |
+| `--version` | Print the exporter, commit, Go and embedded Xray-core versions, then exit |
+
+Without flags the exporter starts the daemon and reads its settings from the environment. The container image uses the binary as its `ENTRYPOINT`, so flags are appended to `docker run`.

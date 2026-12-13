@@ -21,8 +21,24 @@ Exporter برای Prometheus جهت پایش تونل‌های Xray-core.
 - تخصیص خودکار پورت SOCKS
 - تنظیمات جداگانه برای هر تونل
 - ارسال اختیاری به Pushgateway، leader election در Kubernetes و اجرای یک‌باره (one-shot)
+- ورودی‌های اشتراک ایزوله می‌شوند: یک لینک خراب سرورهای کنار خود را پنهان نمی‌کند و جداگانه بر اساس دلیل شمرده می‌شود
+- `--version` و `--check-config` برای دیدن اطلاعات ساخت و بررسی پیکربندی بدون اجرا
 
 > مستندات روی `main` نسخه فعلی سورس را توصیف می‌کند. برای باینری نصب‌شده یا Docker image، از README مربوط به release tag آن استفاده کنید؛ ممکن است ویژگی‌های جدید هنوز در `latest` موجود نباشند. نمودار Helm نسخه برنامه خود را جداگانه به‌روزرسانی می‌کند.
+
+## نحوهٔ کار
+
+Xray-core به‌صورت کتابخانه جاسازی شده است: نه sidecar هست و نه فرایند اضافه‌ای که باید نظارت شود. هر تونل نمونهٔ Xray خود را با یک inbound SOCKS5 محلی روی `127.0.0.1` دارد؛ checker درخواست را از همان inbound می‌فرستد، پس یک تونل فقط وقتی سالم شمرده می‌شود که ترافیک واقعی از طریق پروکسی برگردد.
+
+```mermaid
+flowchart LR
+  C["config.yaml<br/>لینک‌ها و اشتراک‌ها"] --> P["پذیرش پیکربندی<br/>تونل‌های ثابت سخت‌گیرانه,<br/>ورودی‌های اشتراک ایزوله"]
+  P --> X1["نمونهٔ Xray 1<br/>SOCKS5 127.0.0.1:1080"]
+  P --> X2["نمونهٔ Xray N<br/>SOCKS5 127.0.0.1:108N"]
+  X1 --> K["checker<br/>http، ip، download"]
+  X2 --> K
+  K --> M["/metrics و /health"]
+```
 
 ## نصب
 
@@ -40,6 +56,14 @@ chmod +x xray-health-exporter-linux-arm64
 # لینوکس arm (32 بیتی)
 wget https://github.com/batonogov/xray-health-exporter/releases/latest/download/xray-health-exporter-linux-arm
 chmod +x xray-health-exporter-linux-arm
+```
+
+هر باینری یک فایل `.sha256` دارد:
+
+```bash
+wget https://github.com/batonogov/xray-health-exporter/releases/latest/download/xray-health-exporter-linux-amd64.sha256
+sha256sum -c xray-health-exporter-linux-amd64.sha256
+./xray-health-exporter-linux-amd64 --version
 ```
 
 **Docker:**
@@ -92,6 +116,7 @@ tunnels:
 ```bash
 # داکر
 docker run --rm \
+  --read-only --cap-drop=ALL --security-opt=no-new-privileges \
   -v $(pwd)/config.yaml:/app/config.yaml:ro \
   -p 127.0.0.1:9273:9273 \
   ghcr.io/batonogov/xray-health-exporter:latest
@@ -119,6 +144,9 @@ The data provided is empty — there is no Markdown fragment to translate.
 - `xray_tunnel_http_status{name, server, security, sni}` - کد وضعیت HTTP از بررسی
 - `xray_tunnel_error_total{name, server, security, sni, reason}` - شمارنده خطاهای دسته‌بندی‌شده
 - `xray_exporter_leader` - اگر این نمونه در حال probing فعال تونل‌ها باشد 1 (leader باشد یا انتخاب leader غیرفعال باشد)، در غیر این صورت 0
+- `xray_subscription_up{name}` - تا زمانی که منبع پاسخ پذیرفته‌شده داشته باشد و آخرین refresh موفق بوده باشد 1
+- `xray_subscription_skipped_servers{name, reason}` - ورودی‌های اشتراک که exporter پایش نمی‌کند، بر اساس دلیل
+- `xray_exporter_tunnels_configured` - تعداد تونل‌هایی که در حال حاضر پایش می‌شوند
 
 برای فهرست معتبر متریک‌ها، نوع‌ها، label‌ها، bucketها و دلایل خطا، به [`docs/metrics.md`](docs/metrics.md) مراجعه کنید.
 
@@ -183,7 +211,7 @@ tunnels:
 
 **پارامترهای تونل:**
 - `name` (اختیاری) - نام تونل برای لاگ‌ها و متریک‌ها. تونل‌های استاتیک از endpoint سرور استفاده می‌کنند، یا در صورت عدم وجود از `tunnel-port-N`؛ اشتراک‌ها از متادیتای پاسخ یا نام‌های تولیدشده استفاده می‌کنند
-- `url` - آدرس VLESS، VMess، Trojan یا Shadowsocks (ناسازگار با `xray_config_file`)
+- `url` - لینک اشتراک VLESS، VMess، Trojan، Shadowsocks، Hysteria2 یا WireGuard (همزمان با `xray_config_file` قابل استفاده نیست)
 - `xray_config_file` - مسیر یک کانفیگ JSON بومی Xray (ناسازگار با `url`). exporter بخش‌های `log` و `inbounds` آن را با تنظیمات کنترل‌شده توسط exporter جایگزین می‌کند؛ سایر بخش‌های سطح بالا، از جمله `outbounds`، حفظ می‌شوند
 - `check_url` (اختیاری) - URL برای بررسی دسترس‌پذیری
 - `check_interval` (اختیاری) - فاصله بین بررسی‌ها
@@ -203,6 +231,7 @@ tunnels:
 - `update_interval` (اختیاری) - بازه به‌روزرسانی مثبت برای هر منبع (پیش‌فرض: `1h`)
 - `timeout` (اختیاری) - مهلت درخواست مثبت (پیش‌فرض: `30s`)
 - `format` (اختیاری) - `auto` (پیش‌فرض)، `text`، `xray` یا `clash`
+- `max_servers` (اختیاری) - حداکثر تعداد سرورهایی که از یک پاسخ گرفته می‌شود (پیش‌فرض: `500`)؛ ورودی‌های بیشتر با دلیل `limit` رد می‌شوند
 - `headers` / `user_agent` (اختیاری) - هدرهای سفارشی درخواست و User-Agent
 
 URLهای VLESS از قالب فعلی share-link در Xray پیروی می‌کنند. transportهای پشتیبانی‌شده عبارت‌اند از `tcp`/`raw`، `xhttp`/`splithttp`، `grpc`، `ws`/`websocket`، `httpupgrade` و `kcp`/`mkcp`. موارد قدیمی `type=http`، `h2` و `h3` به XHTTP `stream-one` تبدیل می‌شوند. پارامترهای پشتیبانی‌شده شامل `encryption`، `flow`، `headerType`/`host`/`path` مربوط به TCP، `host`/`path`/`mode`/`extra` مربوط به XHTTP، `serviceName`/`authority`/`mode`/`multiMode` مربوط به gRPC، `host`/`path`/`heartbeatPeriod` مربوط به WebSocket و `host`/`path` مربوط به HTTPUpgrade، `seed`/`headerType`/`mtu`/`tti` مربوط به mKCP، `fm` (FinalMask)، `sni`/`fp`/`alpn`/`ech`/`pcs`/`vcn`/`cs` مربوط به TLS، و `pbk`/`sid`/`pqv`/`spx` مربوط به REALITY هستند. لینک‌های خروجی‌گرفته از 3x-ui و Remnawave بدون تغییر پذیرفته می‌شوند. پارامترهای query ناشناخده رد می‌شوند، بنابراین هرگز تونلی با گزینه‌هایی که بی‌صدا حذف شده‌اند پایش نمی‌شود. لینک‌های Hysteria2 موارد `sni`، `alpn`، `fp`، `ech`، `vcn`، `pinSHA256`، `obfs`، `obfs-password`، `mport` و `fm` را می‌پذیرند؛ لینک‌های WireGuard موارد `publickey`، `presharedkey`، `address`، `allowedips`، `mtu`، `reserved`، `keepalive` و `dns` را می‌پذیرند. برای قوانین اعتبارسنجی و مقادیر پیش‌فرض، [`docs/configuration.md`](docs/configuration.md) را ببینید.
@@ -224,7 +253,7 @@ URLهای VLESS از قالب فعلی share-link در Xray پیروی می‌ک
 سه روش بررسی سلامت در دسترس است که برای هر تونل از طریق `check_method` (یا به‌صورت سراسری از طریق `defaults.check_method`) قابل پیکربندی است:
 
 - **`http`** (پیش‌فرض) - یک درخواست GET به `check_url` ارسال می‌شود؛ وضعیت‌های `200`، `301`، `302` یا `307` قبول است.
-- **`ip`** - یک سرویس IP-echo با وضعیت `200` از طریق پروکسی دریافت می‌شود و سپس متن پاسخ آن با پاسخ مستقیم میزبان مقایسه می‌شود. پیاده‌سازی فعلی رشته‌ها را بدون اعتبارسنجی نحو IP مقایسه می‌کند: از یک سرویس IP با متن ساده استفاده کنید. این یک روش ابتکاری (heuristic) است؛ ممکن است یک پروکسی سالم، IP عمومی میزبان را به اشتراک بگذارد.
+- **`ip`** - یک سرویس IP-echo از طریق پروکسی با وضعیت `200` درخواست می‌شود و پاسخ آن با پاسخ مستقیم میزبان مقایسه می‌شود. هر دو پاسخ باید آدرس IP باشند؛ پاسخی که IP نیست بررسی را شکست می‌دهد.
 - **`download`** - وضعیت `200` الزامی است، سپس حداقل `download_min_size` بایت باید در بازه `download_timeout` از طریق پروکسی دانلود شود.
 
 هر سه روش، تأخیر بررسی موفق را به‌صورت TTFB (زمان تا اولین بایت) اندازه‌گیری می‌کنند. برای رفتار دقیق قبول/رد شدن، به [`docs/check-methods.md`](docs/check-methods.md) مراجعه کنید.
@@ -280,11 +309,22 @@ The data is empty — there is no Markdown fragment provided to translate.
 4. همهٔ metricها را با فرمت Prometheus text-exposition در **stdout** چاپ می‌کند.
 5. همهٔ تونل‌ها را متوقف می‌کند و خارج می‌شود.
 
-**Exit code:** `0` اگر همهٔ تونل‌ها فعال باشند، `1` اگر هر تونلی از دسترس خارج باشد یا خطایی رخ دهد.
+**Exit code:** `0` اگر همهٔ تونل‌ها فعال باشند، `1` اگر هر تونلی از دسترس خارج باشد یا خطایی رخ دهد. stdout فقط متریک‌ها را دارد؛ لاگ به stderr می‌رود.
 
 ```bash
 RUN_ONCE=true CONFIG_FILE=./config.yaml go run ./cmd/exporter
 ```
+
+**بررسی پیکربندی بدون اجرا:**
+
+```bash
+./xray-health-exporter --check-config -config ./config.yaml
+# configuration OK: 3 tunnels (1 from subscriptions), 1 subscription entries skipped
+```
+
+این دستور YAML را بارگذاری می‌کند، هر اشتراک را یک بار دریافت می‌کند و پیکربندی Xray هر تونل را با هستهٔ داخلی می‌سازد، بدون اینکه چیزی اجرا شود. یک تونل ثابت خراب با کد `1` خارج می‌شود؛ ورودی خراب اشتراک گزارش و رد می‌شود.
+
+**پرچم‌های خط فرمان:** `-config <file>` (پیش‌فرض: `$CONFIG_FILE` و سپس `/app/config.yaml`)، `--check-config`، `--version`.
 
 خطاهای بارگذاری یا مقداردهی اولیه باعث خروج RUN_ONCE قبل از چاپ metricها می‌شوند. metricهای وضعیت subscription (`xray_subscription_*`) فقط در حالت daemon پر می‌شوند.
 
@@ -382,40 +422,26 @@ scrape_configs:
 ```
 
 نمونه‌های Alert:
+قوانین آمادهٔ هشدار در [`examples/alerts/xray-health-exporter.yml`](examples/alerts/xray-health-exporter.yml) هستند و در CI با `promtool` بررسی می‌شوند. Prometheus را به آن‌ها وصل کنید:
 
 ```yaml
-groups:
-  - name: xray
-    rules:
-      # تونل از کار افتاده است
-      - alert: XrayTunnelDown
-        expr: xray_tunnel_up == 0
-        for: 5m
-        labels:
-          severity: critical
-        annotations:
-          summary: "Tunnel {{ $labels.name }} is down"
-          description: "Tunnel {{ $labels.name }} ({{ $labels.server }}, {{ $labels.security }}) has been down for more than 5 minutes"
+rule_files:
+  - /etc/prometheus/rules/*.yml
+```
 
-      # تأخیر بالا
-      - alert: XrayHighLatency
-        expr: xray_tunnel_latency_seconds > 2
-        for: 10m
-        labels:
-          severity: warning
-        annotations:
-          summary: "High latency on {{ $labels.name }}"
-          description: "Tunnel {{ $labels.name }} has latency of {{ $value }}s (threshold: 2s)"
+| هشدار | زمانی که فعال می‌شود |
+| --- | --- |
+| `XrayTunnelDown` | یک تونل به مدت 5 دقیقه از دسترس خارج باشد |
+| `XrayHighLatency` | زمان تا بایت اول به مدت 10 دقیقه بالای 2 ثانیه بماند |
+| `XraySubscriptionFailing` | یک اشتراک به مدت 15 دقیقه دادهٔ تازه نداشته باشد |
+| `XraySubscriptionSkippedServers` | اشتراک ورودی‌هایی داشته باشد که exporter پایش نمی‌کند |
+| `XrayExporterAbsent` | به مدت 10 دقیقه هیچ exporterی scrape نشود |
 
-      # تونل اخیراً بررسی نشده است
-      - alert: XrayNoRecentCheck
-        expr: (time() - xray_tunnel_last_success_timestamp) > 300
-        for: 5m
-        labels:
-          severity: warning
-        annotations:
-          summary: "{{ $labels.name }} has not been checked recently"
-          description: "Tunnel {{ $labels.name }} has not been successfully checked for {{ $value }}s"
+برای دیدن همه‌چیز در یک صفحه، `examples/docker-compose` exporter را همراه با Prometheus، قوانین هشدار و Grafana با داشبورد از پیش بارگذاری‌شده اجرا می‌کند:
+
+```bash
+cp examples/docker-compose/exporter/config.example.yaml examples/docker-compose/exporter/config.yaml
+docker compose -f examples/docker-compose/docker-compose.yml up -d --build
 ```
 
 The data block is empty — there is no Markdown content to translate.
@@ -431,6 +457,7 @@ The data block is empty — there is no Markdown content to translate.
 - **Check Results** — نرخ موفقیت/شکست بررسی برای هر تونل
 - **HTTP Status Codes** — توزیع کد پاسخ HTTP در طول زمان
 - **Last Success** — زمان سپری‌شده از آخرین بررسی سلامت موفق برای هر تونل
+- **اشتراک‌ها و خطاها** — منابع سالم و مشکل‌دار، سرورهای ردشده بر اساس دلیل، خطاهای بارگذاری مجدد، خطاهای تونل بر اساس دلیل
 
 **ایمپورت:**
 
@@ -456,6 +483,9 @@ go tool cover -html=coverage.out
 
 # ساخت محلی
 task build
+
+# هر چیزی که CI اجرا می‌کند، شامل linter
+task ci-test
 ```
 
 ### CI/CD
@@ -464,6 +494,8 @@ task build
 - اجرای همه آزمون‌ها در هر PR
 - بررسی پوشش کد (حداقل ۸۰٪)
 - Lint با (`golangci-lint`) و `govulncheck`
+- قوانین هشدار با `promtool` بررسی می‌شوند
+- ایمیج release ساخته و smoke test می‌شود
 - بررسی قالب‌بندی کد
 - بررسی Build
 - کامنت خودکار با نتایج در PR

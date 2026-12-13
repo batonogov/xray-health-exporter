@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Questions and use cases
+    url: https://github.com/batonogov/xray-health-exporter/discussions
+    about: Ask how to configure something or share your setup in Discussions.
+  - name: Security
+    url: https://github.com/batonogov/xray-health-exporter/security/policy
+    about: Do not open an issue for a vulnerability. Use the private reporting form on the Security tab.

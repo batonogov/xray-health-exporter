@@ -62,15 +62,15 @@ Applied to every tunnel unless the tunnel overrides the field.
 
 Supported response formats:
 
-- Plain-text or standard/URL-safe Base64 lists of `vless://`, `vmess://`, `trojan://`, and `ss://` links. Exact duplicate lines are collapsed. Names come from link fragments or VMess remarks, with generated fallbacks.
+- Plain-text or standard/URL-safe Base64 lists of `vless://`, `vmess://`, `trojan://`, `ss://`, `hysteria2://`, `hy2://`, `wireguard://`, and `wg://` links. Entries with other protocols are skipped and counted in `xray_subscription_skipped_servers`. Exact duplicate lines are collapsed. Names come from link fragments or VMess remarks, with generated fallbacks.
 - Native Xray JSON: one complete config or an array of configs. Each config becomes one monitored tunnel; its routing and outbounds stay together. Exporter-controlled logging and a local SOCKS inbound replace the supplied `log` and `inbounds`.
 - Clash YAML/JSON proxy lists for the supported protocol and transport subset. These are converted into individual Xray tunnels; Clash policy groups and routing are not executed. Unsupported proxy options fail explicitly.
 
 Clash conversion supports `tcp`, `ws`, and `grpc`, TLS with certificate verification, and VLESS Reality. Common fields are `name`, `type`, `server`, `port`, and `udp`; protocol fields are `uuid`/`flow` (VLESS), `uuid`/`cipher`/`alterId: 0` (VMess), `password` (Trojan), and `cipher`/`password` (Shadowsocks). Transport fields are `ws-opts.path`, `ws-opts.headers`, and `grpc-opts.grpc-service-name`. TLS uses `servername` or `sni`, `client-fingerprint`, and `alpn`; Reality uses `reality-opts.public-key` and `reality-opts.short-id`. Nonzero VMess alter IDs, `skip-cert-verify: true`, external Shadowsocks plugins, and unsupported options are rejected.
 
-VMess share links support Base64 JSON and URI forms. VMess ciphers are limited to `auto`, `aes-128-gcm`, and `chacha20-poly1305`; `none`, `zero`, and unknown values are rejected because the embedded core cannot preserve them. VMess KCP seeds are unsupported for both `kcp` and `mkcp` aliases. Shadowsocks supports SIP002 and legacy whole-link Base64; Trojan supports transport/TLS parameters shared with VLESS. Other client formats, including sing-box documents, SSR, and Hysteria share links, are not converted. Native Xray JSON remains the path for other configurations supported by the embedded core.
+VMess share links support Base64 JSON and URI forms. VMess ciphers are limited to `auto`, `aes-128-gcm`, and `chacha20-poly1305`; `none`, `zero`, and unknown values are rejected because the embedded core cannot preserve them. The VMess `type` field and `path` map to the TCP HTTP header obfuscation and, for mKCP, to the seed and header disguise. Shadowsocks supports SIP002 and legacy whole-link Base64; Trojan supports transport/TLS parameters shared with VLESS. Hysteria2 links (`hysteria2://`, `hy2://`) and WireGuard links (`wireguard://`, `wg://`) are converted to the native `hysteria` and `wireguard` outbounds of the embedded core. Other client formats, including sing-box documents, SSR, TUIC, and MASQUE share links, are not converted. Native Xray JSON remains the path for other configurations supported by the embedded core.
 
-Requests are limited to 10 MiB. Empty, malformed, unsupported, and oversized responses are errors, rather than instructions to delete servers. Custom authentication headers are removed on cross-origin redirects. Subscription redirects never send a `Referer`, so URL path/query tokens are not forwarded. Errors do not include the subscription URL or response body.
+Requests are limited to 10 MiB. Empty, malformed, and oversized responses, and responses without a single supported server, are errors, rather than instructions to delete servers. Custom authentication headers are removed on cross-origin redirects. Subscription redirects never send a `Referer`, so URL path/query tokens are not forwarded. Errors do not include the subscription URL or response body.
 
 Each source keeps its last successfully applied list **in memory** when refresh fails. A source without a usable cached list prevents the new configuration from being applied. In daemon mode, newly configured sources retry automatically on their schedules even if their first request fails. The cache does not survive restarts. Remove a source from YAML to intentionally remove its tunnels. Subscription metrics distinguish a failed refresh from unhealthy proxy servers. Applying an older staged response updates the accepted server count but preserves any newer fetch failure and the original successful fetch timestamp. `RUN_ONCE` fails if any subscription cannot be loaded, even if other sources work.
 
@@ -78,7 +78,7 @@ The watcher applies new sources and changed intervals without a restart. Unchang
 
 #### Upgrade behavior
 
-Unsupported entries reject the entire subscription response; they are not silently skipped as in older VLESS-only subscriptions. Mixed lists containing unsupported protocols must be filtered by the provider before use. A failed initial source with no accepted cache blocks startup; failed refreshes retain accepted state in memory. Use explicit, unique source names to keep metric identities stable when reordering subscriptions.
+Entries with a share-link protocol the exporter cannot convert are skipped instead of rejecting the whole response. They are logged as a warning and counted in `xray_subscription_skipped_servers` for the accepted response, so a mixed list stays monitored and the gap stays visible. A response without a single supported server is still an error. A failed initial source with no accepted cache blocks startup; failed refreshes retain accepted state in memory. Use explicit, unique source names to keep metric identities stable when reordering subscriptions.
 
 #### VLESS URL compatibility
 
@@ -90,14 +90,19 @@ The URL parser follows the current Xray share-link proposal:
 | VLESS | `encryption`, `flow` |
 | XHTTP | `host`, `path`, `mode` (`auto`, `packet-up`, `stream-up`, `stream-one`), `extra` (JSON object) |
 | gRPC | `serviceName` (required), `authority`, `mode` (`gun`, `guna`, `multi`), `multiMode=true` |
+| TCP | `headerType` (`none`, `http`), `host`, `path` for the HTTP header obfuscation |
 | WebSocket / HTTPUpgrade | `host`, `path` |
-| mKCP | `mtu`, `tti` |
+| mKCP | `seed`, `headerType` (`srtp`, `utp`, `wechat-video`, `dtls`, `wireguard`, `dns`), `mtu`, `tti` |
 | Security | `none`, `tls`, `reality` |
 | TLS | `sni`, `fp`, `alpn`, `ech`, `pcs`, `vcn` |
 | REALITY | `pbk`, `sid`, `pqv`, `spx` |
-| Additional | `fm` (FinalMask JSON) |
+| Additional | `fm` (FinalMask JSON), `packetEncoding` (accepted, affects UDP relay only), `allowInsecure`/`insecure`/`allow_insecure` (`0` only) |
 
-Legacy `type=http`, `h2`, and `h3` links are normalized to XHTTP `stream-one`. For TLS and REALITY, `sni` defaults to the server address and `fp` defaults to `chrome`; REALITY requires `pbk`. The parser validates the presence of UUID and address, the port range, duplicate parameters, positive mKCP integers, and JSON-valued `extra`/`fm` before Xray starts.
+Legacy `type=http`, `h2`, and `h3` links are normalized to XHTTP `stream-one`. For TLS and REALITY, `sni` defaults to the server address and `fp` defaults to `chrome`; REALITY requires `pbk`. The parser validates the presence of UUID and address, the port range, duplicate parameters, positive mKCP integers, and JSON-valued `extra`/`fm` before Xray starts. Unknown query parameters are rejected.
+
+TCP `headerType=http` builds an HTTP header authenticator from `host` and `path`; without it a server that expects an HTTP request first closes the connection. mKCP `seed` and `headerType` are emitted as `finalmask.udp` `mkcp-legacy` masks because the pinned core ignores the legacy `kcpSettings` `seed` and `header` fields; a mask supplied through `fm` wins.
+
+Hysteria2 links accept `sni`, `alpn` (default `h3`), `fp`, `ech`, `vcn`, `pinSHA256`, `obfs` (`salamander`, `gecko`), `obfs-password`, `minPacketSize`/`maxPacketSize` (gecko), `mport` (UDP port hopping), and `fm`. WireGuard links accept `publickey`, `presharedkey`, `address`, `allowedips`, `mtu`, `reserved`, `keepalive`, and `dns`; `fm` is rejected because the embedded core has no FinalMask for WireGuard.
 
 ### `tunnels` (optional list when subscriptions are configured)
 

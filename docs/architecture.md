@@ -16,7 +16,8 @@ internal/tunnel/     — TunnelManager, TunnelInstance, Xray lifecycle, watchers
   ├─ types.go        TunnelInstance, HealthChecker / MetricsUpdater DI interfaces
   ├─ xray.go         ParseVLESSURL, CreateXrayConfig / CreateStreamSettings, LoadXrayConfigFile / LoadXrayConfigJSON,
   │                  ExtractMetricLabelsFromXrayConfig, StartXray
-  ├─ share_links.go  VMess, Trojan and Shadowsocks share-link conversion
+share_links.go  VMess, Trojan and Shadowsocks share-link conversion
+    ├─ share_links_hysteria_wireguard.go  Hysteria2 and WireGuard share-link conversion, UDP mask helpers
   ├─ xray_init.go    Side-effect registration of embedded Xray protocols, transports and features
   ├─ manager.go      TunnelManager, source cache/reconciliation, InitializeTunnels, RunTunnelChecker,
   │                  BackoffDuration, WaitForSOCKSPort,
@@ -32,7 +33,7 @@ internal/leaderelection/ — ReadLeaderElectionConfig, RunWithLeaderElection (k8
 
 ### `internal/config`
 
-`Config` / `Defaults` / `Tunnel` / `Subscription`. `Defaults` holds default values; each `Tunnel` overrides them. A `Tunnel` has two mutually exclusive modes: `url` (VLESS/VMess/Trojan/Shadowsocks URL) or `xray_config_file` (path to native Xray JSON); subscriptions can also provide an in-memory native Xray config. Check-method fields: `CheckMethod`, `IPCheckURL`, `DownloadURL`, `DownloadTimeout`, `DownloadMinSize`. Validation: `Tunnel.Validate()` and `ValidateTunnels()` (also checks `socks_port` uniqueness and range). Default priority: per-tunnel YAML → YAML `defaults:` → the five fields supported by `ApplyEnvDefaults` → built-in constants in `internal/metrics`.
+`url` (VLESS/VMess/Trojan/Shadowsocks/Hysteria2/WireGuard share link)
 
 ### `internal/checker`
 
@@ -47,7 +48,8 @@ internal/leaderelection/ — ReadLeaderElectionConfig, RunWithLeaderElection (k8
 
 #### `xray.go`
 
-- `ParseVLESSURL` — parse and validate a VLESS URL, normalize transport aliases, and reject unsupported or duplicate parameters.
+- `ParseVLESSURL` — parse and validate a VLESS URL, normalize transport aliases, and reject unknown, unsupported, or duplicate parameters.
+- `e2e_test.go` — starts the remote side of every share-link transport on loopback and sends traffic through the exporter tunnel; run it after bumping xray-core.
 - `CreateXrayConfig` / `CreateStreamSettings` — generate raw JSON for in-process Xray (SOCKS5 inbound → outbound).
 - `LoadXrayConfigFile` — load a native Xray config, replace `log` and `inbounds` with exporter-controlled settings, and preserve other top-level sections.
 - `ExtractMetricLabelsFromXrayConfig` — derive metric labels from the first outbound: `vnext` for VLESS/VMess, `servers` for Trojan/Shadowsocks.

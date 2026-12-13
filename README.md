@@ -11,9 +11,10 @@ Prometheus exporter for monitoring Xray-core tunnels.
 **Features:**
 
 - Multiple tunnel support in a single instance
-- Current VLESS URLs: RAW/TCP, XHTTP, gRPC, WebSocket, HTTPUpgrade, and mKCP
+- Current VLESS URLs: RAW/TCP (with HTTP header obfuscation), XHTTP, gRPC, WebSocket, HTTPUpgrade, and mKCP (with seed and header disguise)
 - Native Xray JSON config (`xray_config_file`) for protocols and transports registered by the pinned Xray-core
-- Subscriptions: VLESS, VMess, Trojan, Shadowsocks links, native Xray JSON, and supported Clash proxy lists
+- Share links: VLESS, VMess, Trojan, Shadowsocks, Hysteria2 (`hysteria2://`, `hy2://`), and WireGuard (`wireguard://`, `wg://`)
+- Subscriptions: text/Base64 share links, native Xray JSON, and supported Clash proxy lists
 - HTTP, public-IP, and download health checks with TTFB latency
 - YAML configuration with hot reload
 - Automatic SOCKS port allocation
@@ -199,13 +200,13 @@ tunnels:
 - `format` (optional) - `auto` (default), `text`, `xray`, or `clash`
 - `headers` / `user_agent` (optional) - custom request headers and User-Agent
 
-VLESS URLs follow the current Xray share-link format. Supported transports are `tcp`/`raw`, `xhttp`/`splithttp`, `grpc`, `ws`/`websocket`, `httpupgrade`, and `kcp`/`mkcp`. Legacy `type=http`, `h2`, and `h3` are converted to XHTTP `stream-one`. Supported parameters include `encryption`, `flow`, XHTTP `host`/`path`/`mode`/`extra`, gRPC `serviceName`/`authority`/`mode`/`multiMode`, WebSocket and HTTPUpgrade `host`/`path`, mKCP `mtu`/`tti`, `fm` (FinalMask), TLS `sni`/`fp`/`alpn`/`ech`/`pcs`/`vcn`, and REALITY `pbk`/`sid`/`pqv`/`spx`. See [`docs/configuration.md`](docs/configuration.md) for validation rules and defaults.
+VLESS URLs follow the current Xray share-link format. Supported transports are `tcp`/`raw`, `xhttp`/`splithttp`, `grpc`, `ws`/`websocket`, `httpupgrade`, and `kcp`/`mkcp`. Legacy `type=http`, `h2`, and `h3` are converted to XHTTP `stream-one`. Supported parameters include `encryption`, `flow`, TCP `headerType`/`host`/`path`, XHTTP `host`/`path`/`mode`/`extra`, gRPC `serviceName`/`authority`/`mode`/`multiMode`, WebSocket and HTTPUpgrade `host`/`path`, mKCP `seed`/`headerType`/`mtu`/`tti`, `fm` (FinalMask), TLS `sni`/`fp`/`alpn`/`ech`/`pcs`/`vcn`, and REALITY `pbk`/`sid`/`pqv`/`spx`. Unknown query parameters are rejected, so a tunnel is never monitored with options silently dropped. Hysteria2 links accept `sni`, `alpn`, `fp`, `ech`, `vcn`, `pinSHA256`, `obfs`, `obfs-password`, `mport`, and `fm`; WireGuard links accept `publickey`, `presharedkey`, `address`, `allowedips`, `mtu`, `reserved`, `keepalive`, and `dns`. See [`docs/configuration.md`](docs/configuration.md) for validation rules and defaults.
 
 **Notes:**
 - At least one tunnel or subscription must be specified
-- Subscription lists support `vless://`, `vmess://`, `trojan://`, and `ss://`; unsupported formats/options fail explicitly
-- Upgrade note: an unsupported entry rejects the entire subscription response; unknown protocols are no longer silently skipped
-- VMess supports `auto`, `aes-128-gcm`, and `chacha20-poly1305`; `none`, `zero`, and KCP seeds are rejected. Subscription redirects never send `Referer`
+- Subscription lists support `vless://`, `vmess://`, `trojan://`, `ss://`, `hysteria2://`, `hy2://`, `wireguard://`, and `wg://`; unsupported parameters inside a supported link fail explicitly
+- Entries the exporter cannot monitor (`tuic://`, `masque://`, `tg://`, ...) are skipped, logged as a warning, and counted in `xray_subscription_skipped_servers`; a response without a single supported server is an error
+- VMess supports `auto`, `aes-128-gcm`, and `chacha20-poly1305`; `none`, `zero`, and unknown ciphers are rejected. The VMess `type` and `path` fields map to the TCP HTTP header obfuscation and to the mKCP seed and header disguise. Subscription redirects never send `Referer`
 - Sources refresh independently; new subscriptions and interval changes apply without a restart. Failed refreshes retain the last working list in memory; unchanged tunnels keep running
 - Empty or invalid responses never remove servers. Remove a subscription from YAML to remove its servers. RUN_ONCE fails on any subscription error
 - `xray_subscription_*` metrics expose refresh health, last success, server count, and errors; see [configuration](docs/configuration.md) and [metrics](docs/metrics.md). Applying a saved response preserves newer fetch failures and the original fetch timestamp.

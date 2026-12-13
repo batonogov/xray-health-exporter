@@ -14,7 +14,7 @@ defaults:
   download_timeout: "60s"
   download_min_size: 51200
 
-# Подписки: текст/Base64 (VLESS, VMess, Trojan, Shadowsocks), Xray JSON или Clash.
+# Подписки: текст/Base64 (VLESS, VMess, Trojan, Shadowsocks, Hysteria2, WireGuard), Xray JSON или Clash.
 # При ошибке сохраняется последний рабочий список в памяти.
 # Удалите демонстрационную подписку, если она не нужна: ошибка её первой загрузки блокирует запуск.
 subscriptions:

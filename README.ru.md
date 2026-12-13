@@ -11,9 +11,10 @@ Prometheus exporter для мониторинга туннелей Xray-core.
 **Особенности:**
 
 - Поддержка множественных туннелей в одном экземпляре
-- Актуальные VLESS URL: RAW/TCP, XHTTP, gRPC, WebSocket, HTTPUpgrade и mKCP
+- Актуальные VLESS URL: RAW/TCP (с HTTP-маскировкой заголовка), XHTTP, gRPC, WebSocket, HTTPUpgrade и mKCP (с seed и маскировкой заголовка)
 - Нативный Xray JSON-конфиг (`xray_config_file`) для протоколов и транспортов, зарегистрированных во встроенной закреплённой версии Xray-core
-- Подписки: ссылки VLESS, VMess, Trojan, Shadowsocks, нативный Xray JSON и поддерживаемые списки прокси Clash
+- Ссылки: VLESS, VMess, Trojan, Shadowsocks, Hysteria2 (`hysteria2://`, `hy2://`) и WireGuard (`wireguard://`, `wg://`)
+- Подписки: текст/Base64 ссылки, нативный Xray JSON и поддерживаемые списки прокси Clash
 - HTTP-, IP- и download-проверки с измерением TTFB
 - Конфигурация через YAML файл с горячей перезагрузкой
 - Автоматическое распределение SOCKS портов
@@ -199,13 +200,13 @@ tunnels:
 - `format` (опционально) - `auto` (по умолчанию), `text`, `xray` или `clash`
 - `headers` / `user_agent` (опционально) - заголовки запроса и User-Agent
 
-VLESS URL разбираются по актуальному share-link формату Xray. Поддерживаются транспорты `tcp`/`raw`, `xhttp`/`splithttp`, `grpc`, `ws`/`websocket`, `httpupgrade` и `kcp`/`mkcp`. Старые `type=http`, `h2` и `h3` преобразуются в XHTTP `stream-one`. Поддерживаются параметры `encryption`, `flow`, XHTTP `host`/`path`/`mode`/`extra`, gRPC `serviceName`/`authority`/`mode`/`multiMode`, WebSocket и HTTPUpgrade `host`/`path`, mKCP `mtu`/`tti`, `fm` (FinalMask), TLS `sni`/`fp`/`alpn`/`ech`/`pcs`/`vcn` и REALITY `pbk`/`sid`/`pqv`/`spx`. Правила валидации и значения по умолчанию приведены в [`docs/configuration.md`](docs/configuration.md).
+VLESS URL разбираются по актуальному share-link формату Xray. Поддерживаются транспорты `tcp`/`raw`, `xhttp`/`splithttp`, `grpc`, `ws`/`websocket`, `httpupgrade` и `kcp`/`mkcp`. Старые `type=http`, `h2` и `h3` преобразуются в XHTTP `stream-one`. Поддерживаются параметры `encryption`, `flow`, TCP `headerType`/`host`/`path`, XHTTP `host`/`path`/`mode`/`extra`, gRPC `serviceName`/`authority`/`mode`/`multiMode`, WebSocket и HTTPUpgrade `host`/`path`, mKCP `seed`/`headerType`/`mtu`/`tti`, `fm` (FinalMask), TLS `sni`/`fp`/`alpn`/`ech`/`pcs`/`vcn` и REALITY `pbk`/`sid`/`pqv`/`spx`. Неизвестные параметры запроса отклоняются: туннель никогда не проверяется с молча отброшенными опциями. Ссылки Hysteria2 принимают `sni`, `alpn`, `fp`, `ech`, `vcn`, `pinSHA256`, `obfs`, `obfs-password`, `mport` и `fm`; ссылки WireGuard принимают `publickey`, `presharedkey`, `address`, `allowedips`, `mtu`, `reserved`, `keepalive` и `dns`. Правила валидации и значения по умолчанию приведены в [`docs/configuration.md`](docs/configuration.md).
 
 **Примечания:**
 - Должен быть указан хотя бы один туннель или подписка
-- Поддерживаются списки `vless://`, `vmess://`, `trojan://`, `ss://`; неподдерживаемые форматы и параметры приводят к явной ошибке
-- При обновлении учтите: неподдерживаемая запись отклоняет весь ответ подписки; прежнее пропускание неизвестных протоколов больше не применяется
-- Для VMess поддерживаются шифры `auto`, `aes-128-gcm`, `chacha20-poly1305`; `none`, `zero` и KCP seed отклоняются. При редиректах подписки заголовок `Referer` не отправляется
+- Поддерживаются списки `vless://`, `vmess://`, `trojan://`, `ss://`, `hysteria2://`, `hy2://`, `wireguard://`, `wg://`; неподдерживаемые параметры внутри поддерживаемой ссылки приводят к явной ошибке
+- Записи, которые экспортер не может наблюдать (`tuic://`, `masque://`, `tg://`, ...), пропускаются, попадают в предупреждение в логе и в метрику `xray_subscription_skipped_servers`; ответ без единого поддерживаемого сервера считается ошибкой
+- Для VMess поддерживаются шифры `auto`, `aes-128-gcm`, `chacha20-poly1305`; `none`, `zero` и неизвестные значения отклоняются. Поля VMess `type` и `path` преобразуются в HTTP-маскировку заголовка TCP и в seed и маскировку заголовка mKCP. При редиректах подписки заголовок `Referer` не отправляется
 - Источники обновляются независимо; добавление подписок и изменение интервалов не требуют перезапуска. При ошибке сохраняется последний рабочий список в памяти, неизменившиеся туннели продолжают работу
 - Пустой или некорректный ответ не удаляет серверы. Для удаления серверов удалите подписку из YAML. RUN_ONCE завершается ошибкой при сбое любой подписки
 - Метрики `xray_subscription_*` показывают состояние обновления, время последнего успеха, число серверов и ошибки; см. [конфигурацию](docs/configuration.md) и [метрики](docs/metrics.md). Применение сохранённого ответа не скрывает более свежую ошибку загрузки и не меняет исходное время успешного запроса.

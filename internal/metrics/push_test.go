@@ -303,6 +303,26 @@ func TestPushMetrics_ServerError(t *testing.T) {
 	}
 }
 
+func TestPushMetrics_StalledGatewayTimesOut(t *testing.T) {
+	release := make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		<-release
+	}))
+	defer func() {
+		close(release)
+		srv.Close()
+	}()
+
+	start := time.Now()
+	err := PushMetrics(PushConfig{URL: srv.URL, Interval: 2 * time.Second}, newTestRegistry())
+	if err == nil {
+		t.Fatal("expected an error when the Pushgateway stalls")
+	}
+	if elapsed := time.Since(start); elapsed > 1500*time.Millisecond {
+		t.Errorf("push waited %v, want a timeout near 1s", elapsed)
+	}
+}
+
 func TestPushLoop_ExitsOnContextCancel(t *testing.T) {
 	// PushLoop only pushes when the leader gauge is 1.
 	SetLeader(true)

@@ -283,7 +283,7 @@ func ResolveRealIP(ctx context.Context, ipCheckURL string) (string, error) {
 		return "", err
 	}
 
-	client := &http.Client{Timeout: 30 * time.Second}
+	client := realIPClient()
 	resp, err := client.Do(req)
 	if err != nil {
 		return "", err
@@ -300,4 +300,13 @@ func ResolveRealIP(ctx context.Context, ipCheckURL string) (string, error) {
 	}
 
 	return strings.TrimSpace(string(body)), nil
+}
+
+// realIPClient builds a client that ignores proxy environment variables: the
+// exit IP of a system proxy is not the host's real IP.
+func realIPClient() *http.Client {
+	return &http.Client{
+		Timeout:   30 * time.Second,
+		Transport: &http.Transport{DisableKeepAlives: true},
+	}
 }

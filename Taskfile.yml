@@ -65,10 +65,15 @@ tasks:
       - go mod tidy
       - echo "✅ go.mod приведен в порядок!"
 
+  lint:
+    desc: Запустить golangci-lint
+    cmds:
+      - golangci-lint run ./...
+
   clean:
     desc: Очистить артефакты сборки
     cmds:
-      - rm -f xray-health-exporter coverage.txt
+      - rm -f xray-health-exporter coverage.txt coverage.out
 
   run:
     desc: Запустить приложение

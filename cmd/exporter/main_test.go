@@ -2,10 +2,12 @@ package main
 
 import (
 	"context"
+	"io"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"strings"
 	"testing"
 )
 
@@ -123,5 +125,33 @@ func TestSetupLogger(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestSetupLogger_InfoLevelIsNotReportedUnknown(t *testing.T) {
+	t.Setenv("LOG_LEVEL", "info")
+	t.Setenv("DEBUG", "")
+	t.Setenv("LOG_FORMAT", "")
+
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatalf("os.Pipe: %v", err)
+	}
+	saved := slog.Default()
+	t.Cleanup(func() { slog.SetDefault(saved) })
+	slog.SetDefault(slog.New(slog.NewTextHandler(w, nil)))
+
+	setupLogger()
+	w.Close()
+
+	out, err := io.ReadAll(r)
+	if err != nil {
+		t.Fatalf("failed to read log output: %v", err)
+	}
+	if strings.Contains(string(out), "unknown LOG_LEVEL") {
+		t.Errorf("LOG_LEVEL=info must not warn: %s", out)
+	}
+	if !slog.Default().Handler().Enabled(context.Background(), slog.LevelInfo) {
+		t.Error("LOG_LEVEL=info must keep the info level enabled")
 	}
 }

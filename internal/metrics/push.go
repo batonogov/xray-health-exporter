@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"net/http"
 	"net/url"
 	"os"
 	"strings"
@@ -19,6 +20,12 @@ const PushJobName = "xray-health-exporter"
 // DefaultPushInterval is used when METRICS_PUSH_INTERVAL is empty and the
 // minimum check interval across tunnels cannot be determined.
 const DefaultPushInterval = 30 * time.Second
+
+// Bounds for a single push request.
+const (
+	minPushTimeout = time.Second
+	maxPushTimeout = 30 * time.Second
+)
 
 // PushConfig holds the configuration for pushing metrics to a Pushgateway.
 type PushConfig struct {
@@ -105,13 +112,26 @@ func amLeader() bool {
 	return false
 }
 
+// pushTimeout bounds one push at half the push interval, so a stalled
+// Pushgateway cannot hold the loop past the next tick.
+func pushTimeout(interval time.Duration) time.Duration {
+	timeout := interval / 2
+	if timeout > maxPushTimeout {
+		return maxPushTimeout
+	}
+	if timeout < minPushTimeout {
+		return minPushTimeout
+	}
+	return timeout
+}
+
 // PushMetrics pushes all metrics from gatherer to the Pushgateway described by
 // cfg. It uses HTTP Basic Auth when Username is non-empty, and adds an
 // "instance" grouping label when Instance is non-empty.
 //
 // PushMetrics is safe to call concurrently with scrapes of /metrics.
 func PushMetrics(cfg PushConfig, gatherer prometheus.Gatherer) error {
-	p := push.New(cfg.URL, PushJobName).Gatherer(gatherer)
+	p := push.New(cfg.URL, PushJobName).Gatherer(gatherer).Client(&http.Client{Timeout: pushTimeout(cfg.Interval)})
 
 	if cfg.Username != "" {
 		p = p.BasicAuth(cfg.Username, cfg.Password)

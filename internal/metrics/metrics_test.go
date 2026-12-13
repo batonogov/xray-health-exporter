@@ -30,6 +30,11 @@ func TestClassifyError(t *testing.T) {
 		{"Client.Timeout in message", fmt.Errorf("net/http: request canceled (Client.Timeout exceeded while awaiting headers)"), "timeout"},
 		{"request canceled in message", fmt.Errorf("net/http: request canceled while waiting for connection"), "timeout"},
 
+		// bad_status
+		{"bad status code", fmt.Errorf("bad status code: 503"), "bad_status"},
+		{"ip check bad status", fmt.Errorf("ip check returned bad status: 403"), "bad_status"},
+		{"download bad status", fmt.Errorf("download returned bad status: 404"), "bad_status"},
+
 		// tls
 		{"tls handshake error", fmt.Errorf("tls: handshake failure"), "tls"},
 		{"TLS uppercase", fmt.Errorf("TLS: certificate verify failed"), "tls"},

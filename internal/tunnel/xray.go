@@ -119,6 +119,7 @@ func ParseVLESSURL(vlessURL string) (*VLESSConfig, error) {
 	config.Path = query.Get("path")
 	config.HeaderType = strings.ToLower(strings.TrimSpace(query.Get("headerType")))
 	config.Seed = query.Get("seed")
+	config.CipherSuites = query.Get("cs")
 
 	if config.Security == "tls" || config.Security == "reality" {
 		if config.SNI == "" {
@@ -134,9 +135,6 @@ func ParseVLESSURL(vlessURL string) (*VLESSConfig, error) {
 
 	switch config.Type {
 	case "grpc":
-		if config.ServiceName == "" {
-			return nil, fmt.Errorf("serviceName is required for grpc transport")
-		}
 		config.Mode = query.Get("mode")
 		switch config.Mode {
 		case "", "gun", "guna":
@@ -158,6 +156,11 @@ func ParseVLESSURL(vlessURL string) (*VLESSConfig, error) {
 			return nil, fmt.Errorf("unsupported XHTTP mode %q", config.Mode)
 		}
 		config.Extra, err = parseJSONObjectParameter(query, "extra")
+		if err != nil {
+			return nil, err
+		}
+	case "ws":
+		config.WSHeartbeatPeriod, err = parseUint32Parameter(query, "heartbeatPeriod")
 		if err != nil {
 			return nil, err
 		}
@@ -185,6 +188,12 @@ func ParseVLESSURL(vlessURL string) (*VLESSConfig, error) {
 	if config.Seed != "" && config.Type != "kcp" {
 		return nil, fmt.Errorf("seed is only supported for kcp transport")
 	}
+	if query.Has("heartbeatPeriod") && config.Type != "ws" {
+		return nil, fmt.Errorf("heartbeatPeriod is only supported for ws transport")
+	}
+	if config.CipherSuites != "" && config.Security != "tls" {
+		return nil, fmt.Errorf("cs is only supported for tls security")
+	}
 	if config.HeaderType != "" && config.HeaderType != "none" && config.Type != "tcp" && config.Type != "kcp" {
 		return nil, fmt.Errorf("headerType is only supported for tcp and kcp transports")
 	}
@@ -202,9 +211,9 @@ func ParseVLESSURL(vlessURL string) (*VLESSConfig, error) {
 var vlessQueryParameters = map[string]bool{
 	"type": true, "security": true, "encryption": true, "flow": true,
 	"sni": true, "peer": true, "fp": true, "pbk": true, "sid": true, "pqv": true, "spx": true,
-	"alpn": true, "ech": true, "pcs": true, "vcn": true,
+	"alpn": true, "ech": true, "pcs": true, "vcn": true, "cs": true,
 	"serviceName": true, "authority": true, "host": true, "path": true,
-	"mode": true, "multiMode": true, "extra": true,
+	"mode": true, "multiMode": true, "extra": true, "heartbeatPeriod": true,
 	"mtu": true, "tti": true, "seed": true, "headerType": true, "fm": true,
 	"allowInsecure": true, "insecure": true, "allow_insecure": true, "packetEncoding": true,
 }
@@ -370,6 +379,9 @@ func CreateStreamSettings(vlessConfig *VLESSConfig) map[string]interface{} {
 		if vlessConfig.Host != "" {
 			wsSettings["host"] = vlessConfig.Host
 		}
+		if vlessConfig.WSHeartbeatPeriod != nil {
+			wsSettings["heartbeatPeriod"] = *vlessConfig.WSHeartbeatPeriod
+		}
 		streamSettings["wsSettings"] = wsSettings
 	}
 
@@ -444,6 +456,9 @@ func CreateStreamSettings(vlessConfig *VLESSConfig) map[string]interface{} {
 		}
 		if len(vlessConfig.ALPN) > 0 {
 			tlsSettings["alpn"] = vlessConfig.ALPN
+		}
+		if vlessConfig.CipherSuites != "" {
+			tlsSettings["cipherSuites"] = vlessConfig.CipherSuites
 		}
 		if vlessConfig.ECHConfigList != "" {
 			tlsSettings["echConfigList"] = vlessConfig.ECHConfigList

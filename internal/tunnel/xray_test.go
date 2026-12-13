@@ -143,9 +143,20 @@ func TestParseVLESSURL(t *testing.T) {
 			},
 		},
 		{
-			name:    "grpc without serviceName",
-			url:     "vless://uuid@grpc.example.com:443/?type=grpc&security=reality&pbk=key&fp=chrome&sni=grpc.example.com",
-			wantErr: true,
+			name: "grpc without serviceName",
+			url:  "vless://uuid@grpc.example.com:443/?type=grpc&mode=gun&security=reality&pbk=key&fp=chrome&sni=grpc.example.com",
+			want: &VLESSConfig{
+				UUID:       "uuid",
+				Address:    "grpc.example.com",
+				Port:       443,
+				Encryption: "none",
+				Type:       "grpc",
+				Mode:       "gun",
+				Security:   "reality",
+				PBK:        "key",
+				SNI:        "grpc.example.com",
+				FP:         "chrome",
+			},
 		},
 	}
 

@@ -5,7 +5,11 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"net/url"
+	"strings"
 	"testing"
+
+	"github.com/xtls/xray-core/core"
+	"github.com/xtls/xray-core/infra/conf"
 )
 
 func tunnelStreamSettings(t *testing.T, link string) map[string]interface{} {
@@ -260,6 +264,89 @@ func TestWireGuardRejectsUnsupportedOptions(t *testing.T) {
 		"wireguard://" + secretKey + "@example.com:51820?publickey=" + publicKey + "&unknown=1",
 	} {
 		if _, _, err := CreateShareLinkConfig(link, 1080); err == nil {
+			t.Fatalf("accepted %s", link)
+		}
+	}
+}
+
+// tunnelConfigData builds the exporter configuration for a share link the same
+// way InitTunnel does, without starting anything.
+func tunnelConfigData(t *testing.T, link string) []byte {
+	t.Helper()
+	if strings.HasPrefix(link, "vless://") {
+		config, err := ParseVLESSURL(link)
+		if err != nil {
+			t.Fatalf("ParseVLESSURL(%q): %v", link, err)
+		}
+		data, err := CreateXrayConfig(config, 1080)
+		if err != nil {
+			t.Fatalf("CreateXrayConfig(%q): %v", link, err)
+		}
+		return data
+	}
+	data, _, err := CreateShareLinkConfig(link, 1080)
+	if err != nil {
+		t.Fatalf("CreateShareLinkConfig(%q): %v", link, err)
+	}
+	return data
+}
+
+// buildsWithPinnedCore runs the generated configuration through the pinned
+// core without binding sockets or contacting the server.
+func buildsWithPinnedCore(t *testing.T, data []byte) {
+	t.Helper()
+	var cfg conf.Config
+	if err := json.Unmarshal(data, &cfg); err != nil {
+		t.Fatal(err)
+	}
+	built, err := cfg.Build()
+	if err != nil {
+		t.Fatalf("xray build: %v", err)
+	}
+	instance, err := core.New(built)
+	if err != nil {
+		t.Fatalf("xray core: %v", err)
+	}
+	instance.Close()
+}
+
+// TestRemnawaveShareLinks feeds the exporter links shaped exactly like the
+// ones XrayGeneratorService of remnawave/backend serializes.
+func TestRemnawaveShareLinks(t *testing.T) {
+	const (
+		uuid    = "11111111-2222-4333-8444-555555555555"
+		pbk     = "BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc"
+		extra   = "%7B%22scMaxEachPostBytes%22%3A%221-1000000%22%7D"
+		tcpMask = "%7B%22tcp%22%3A%5B%7B%22type%22%3A%22fragment%22%2C%22settings%22%3A%7B%22packets%22%3A%22tlshello%22%2C%22length%22%3A%2210-20%22%2C%22delay%22%3A%221-2%22%7D%7D%5D%7D"
+		udpMask = "%7B%22udp%22%3A%5B%7B%22type%22%3A%22salamander%22%2C%22settings%22%3A%7B%22password%22%3A%22mask%22%7D%7D%5D%7D"
+	)
+	links := []string{
+		"vless://" + uuid + "@edge.example.com:443?type=tcp&security=reality&encryption=none&flow=xtls-rprx-vision&sni=www.microsoft.com&fp=chrome&pbk=" + pbk + "&sid=0123456789abcdef&spx=%2F#Node",
+		"vless://" + uuid + "@edge.example.com:443?type=xhttp&security=reality&encryption=none&flow=xtls-rprx-vision&host=cdn.example.com&path=%2F&mode=auto&extra=" + extra + "&sni=www.microsoft.com&fp=chrome&pbk=" + pbk + "&sid=0123456789abcdef#Node",
+		"vless://" + uuid + "@ws.example.com:443?type=ws&security=tls&encryption=none&host=ws.example.com&path=%2Fws&heartbeatPeriod=10&sni=ws.example.com&fp=firefox&alpn=h2%2Chttp%2F1.1&cs=TLS_AES_128_GCM_SHA256#Node",
+		"vless://" + uuid + "@grpc.example.com:443?type=grpc&security=tls&encryption=none&mode=gun&authority=grpc.example.com&sni=grpc.example.com&fp=chrome#Node",
+		"vless://" + uuid + "@tcp.example.com:443?type=tcp&headerType=http&path=%2F&host=cdn.example.com&security=tls&encryption=none&sni=tcp.example.com&fp=chrome&fm=" + tcpMask + "#Node",
+		"trojan://p%40ss@tj.example.com:443?type=httpupgrade&security=tls&path=%2Fup&host=tj.example.com&sni=tj.example.com&fp=chrome#Node",
+		"ss://" + base64.StdEncoding.EncodeToString([]byte("aes-256-gcm:secret")) + "@ss.example.com:8388#Node",
+		"hysteria2://hy2-secret@hy2.example.com:443/?obfs=salamander&obfs-password=ob&fm=" + udpMask + "&sni=hy2.example.com&pinSHA256=abababababababababababababababababababababababababababababababab#Node",
+	}
+	for _, link := range links {
+		buildsWithPinnedCore(t, tunnelConfigData(t, link))
+	}
+
+	stream := outboundStreamSettings(t, tunnelConfigData(t, links[2]))
+	assertJSONEqual(t, stream["wsSettings"], map[string]interface{}{"host": "ws.example.com", "path": "/ws", "heartbeatPeriod": 10})
+	assertJSONEqual(t, stream["tlsSettings"], map[string]interface{}{
+		"serverName": "ws.example.com", "fingerprint": "firefox",
+		"alpn": []interface{}{"h2", "http/1.1"}, "cipherSuites": "TLS_AES_128_GCM_SHA256",
+	})
+
+	for _, link := range []string{
+		"vless://" + uuid + "@example.com:443?type=tcp&heartbeatPeriod=10",
+		"vless://" + uuid + "@example.com:443?type=ws&heartbeatPeriod=soon",
+		"vless://" + uuid + "@example.com:443?type=ws&security=reality&pbk=" + pbk + "&cs=TLS_AES_128_GCM_SHA256",
+	} {
+		if _, err := ParseVLESSURL(link); err == nil {
 			t.Fatalf("accepted %s", link)
 		}
 	}

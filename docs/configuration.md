@@ -89,12 +89,12 @@ The URL parser follows the current Xray share-link proposal:
 | Transport | `tcp`/`raw`, `xhttp`/`splithttp`, `grpc`, `ws`/`websocket`, `httpupgrade`, `kcp`/`mkcp` |
 | VLESS | `encryption`, `flow` |
 | XHTTP | `host`, `path`, `mode` (`auto`, `packet-up`, `stream-up`, `stream-one`), `extra` (JSON object) |
-| gRPC | `serviceName` (required), `authority`, `mode` (`gun`, `guna`, `multi`), `multiMode=true` |
+| gRPC | `serviceName` (empty means the core default), `authority`, `mode` (`gun`, `guna`, `multi`), `multiMode=true` |
 | TCP | `headerType` (`none`, `http`), `host`, `path` for the HTTP header obfuscation |
-| WebSocket / HTTPUpgrade | `host`, `path` |
+| WebSocket / HTTPUpgrade | `host`, `path`, WebSocket `heartbeatPeriod` (seconds) |
 | mKCP | `seed`, `headerType` (`srtp`, `utp`, `wechat-video`, `dtls`, `wireguard`, `dns`), `mtu`, `tti` |
 | Security | `none`, `tls`, `reality` |
-| TLS | `sni`, `fp`, `alpn`, `ech`, `pcs`, `vcn` |
+| TLS | `sni`, `fp`, `alpn`, `ech`, `pcs`, `vcn`, `cs` (cipher suites) |
 | REALITY | `pbk`, `sid`, `pqv`, `spx` |
 | Additional | `fm` (FinalMask JSON), `packetEncoding` (accepted, affects UDP relay only), `allowInsecure`/`insecure`/`allow_insecure` (`0` only) |
 
@@ -103,6 +103,8 @@ Legacy `type=http`, `h2`, and `h3` links are normalized to XHTTP `stream-one`. F
 TCP `headerType=http` builds an HTTP header authenticator from `host` and `path`; without it a server that expects an HTTP request first closes the connection. mKCP `seed` and `headerType` are emitted as `finalmask.udp` `mkcp-legacy` masks because the pinned core ignores the legacy `kcpSettings` `seed` and `header` fields; a mask supplied through `fm` wins.
 
 Hysteria2 links accept `sni`, `alpn` (default `h3`), `fp`, `ech`, `vcn`, `pinSHA256`, `obfs` (`salamander`, `gecko`), `obfs-password`, `minPacketSize`/`maxPacketSize` (gecko), `mport` (UDP port hopping), and `fm`. WireGuard links accept `publickey`, `presharedkey`, `address`, `allowedips`, `mtu`, `reserved`, `keepalive`, and `dns`; `fm` is rejected because the embedded core has no FinalMask for WireGuard.
+
+Links exported by Remnawave are accepted as they are. Its `XrayGeneratorService` (`remnawave/backend`) emits a subset of the parameters above for VLESS, Trojan, Shadowsocks and Hysteria2, including WebSocket `heartbeatPeriod` and TLS `cs`; `TestRemnawaveShareLinks` keeps that contract. The panel answers unknown User-Agents with its default response template and can be configured to answer other agents with 404, 451, or a dropped connection. If a Remnawave subscription fails, set `user_agent` to a client the panel allows, for example `v2rayNG/1.10.0`, so the `XRAY_BASE64`, `XRAY`, or `XRAY_JSON` template is selected.
 
 ### `tunnels` (optional list when subscriptions are configured)
 

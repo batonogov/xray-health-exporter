@@ -165,7 +165,7 @@ func TestShareLinksCarryTrafficThroughPinnedCore(t *testing.T) {
 			func(p int) map[string]interface{} {
 				return vlessInbound(p, settings("ws", map[string]interface{}{"path": "/ws"}))
 			},
-			func(p int) string { return vlessLink(p, "type=ws&host=ws.example.com&path=%2Fws") }},
+			func(p int) string { return vlessLink(p, "type=ws&host=ws.example.com&path=%2Fws&heartbeatPeriod=10") }},
 		{"httpupgrade", "tcp",
 			func(p int) map[string]interface{} {
 				return vlessInbound(p, settings("httpupgrade", map[string]interface{}{"path": "/hu"}))

@@ -9,6 +9,8 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/batonogov/xray-health-exporter/internal/safeurl"
+	clog "github.com/xtls/xray-core/common/log"
 	"github.com/xtls/xray-core/core"
 	"github.com/xtls/xray-core/infra/conf"
 )
@@ -19,7 +21,7 @@ import (
 func ParseVLESSURL(vlessURL string) (*VLESSConfig, error) {
 	u, err := url.Parse(vlessURL)
 	if err != nil {
-		return nil, fmt.Errorf("invalid VLESS URL: %w", err)
+		return nil, fmt.Errorf("invalid VLESS URL: %w", safeurl.ParseError(err))
 	}
 	if u.Scheme != "vless" {
 		return nil, fmt.Errorf("invalid vless URL")
@@ -311,7 +313,7 @@ func CreateXrayConfig(vlessConfig *VLESSConfig, socksPort int) ([]byte, error) {
 				"protocol": "socks",
 				"settings": map[string]interface{}{
 					"auth": "noauth",
-					"udp":  true,
+					"udp":  false,
 				},
 			},
 		},
@@ -557,6 +559,10 @@ func StartXray(configJSON []byte) (*core.Instance, error) {
 		return nil, fmt.Errorf("failed to parse config: %v", err)
 	}
 
+	// The core replaces its global log handler while an instance is created,
+	// so the handler is installed around that call as well.
+	clog.RegisterHandler(xrayLogHandler{})
+
 	pbConfig, err := config.Build()
 	if err != nil {
 		return nil, fmt.Errorf("failed to build config: %v", err)
@@ -566,6 +572,7 @@ func StartXray(configJSON []byte) (*core.Instance, error) {
 	if err != nil {
 		return nil, fmt.Errorf("failed to create xray instance: %v", err)
 	}
+	clog.RegisterHandler(xrayLogHandler{})
 
 	if err := instance.Start(); err != nil {
 		return nil, fmt.Errorf("failed to start xray: %v", err)
@@ -630,7 +637,7 @@ func LoadXrayConfigJSON(data []byte, socksPort int) ([]byte, MetricLabels, error
 			"protocol": "socks",
 			"settings": map[string]interface{}{
 				"auth": "noauth",
-				"udp":  true,
+				"udp":  false,
 			},
 		},
 	}

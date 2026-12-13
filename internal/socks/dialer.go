@@ -33,6 +33,16 @@ func (d *SOCKS5Dialer) DialContext(ctx context.Context, network, addr string) (n
 	if err != nil {
 		return nil, err
 	}
+	// A proxy that accepts and then stays silent must not hold the handshake
+	// forever. The deadline covers the handshake only.
+	deadline := time.Now().Add(d.Timeout)
+	if ctxDeadline, ok := ctx.Deadline(); ok && ctxDeadline.Before(deadline) {
+		deadline = ctxDeadline
+	}
+	if err := conn.SetDeadline(deadline); err != nil {
+		conn.Close()
+		return nil, err
+	}
 
 	// SOCKS5 handshake: [VER, NMETHODS, METHODS]
 	if _, err := conn.Write([]byte{5, 1, 0}); err != nil {
@@ -111,5 +121,10 @@ func (d *SOCKS5Dialer) DialContext(ctx context.Context, network, addr string) (n
 		}
 	}
 
+	// The caller owns the connection from here and sets its own deadlines.
+	if err := conn.SetDeadline(time.Time{}); err != nil {
+		conn.Close()
+		return nil, err
+	}
 	return conn, nil
 }

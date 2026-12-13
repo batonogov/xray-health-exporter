@@ -724,3 +724,103 @@ func TestDialContext_DomainLenThenClose(t *testing.T) {
 		t.Error("expected error for partial domain response")
 	}
 }
+
+// A proxy that accepts the connection and never answers used to hold the
+// handshake forever: one goroutine and one socket leaked per check.
+func TestSOCKS5DialContext_SilentProxyHitsDeadline(t *testing.T) {
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	release := make(chan struct{})
+	go func() {
+		for {
+			conn, err := listener.Accept()
+			if err != nil {
+				return
+			}
+			<-release
+			conn.Close()
+		}
+	}()
+	defer func() {
+		close(release)
+		listener.Close()
+	}()
+
+	start := time.Now()
+	dialer := NewSOCKS5Dialer(listener.Addr().String(), 200*time.Millisecond)
+	conn, err := dialer.DialContext(context.Background(), "tcp", "example.com:80")
+	if err == nil {
+		conn.Close()
+		t.Fatal("expected an error from a proxy that never answers")
+	}
+	if elapsed := time.Since(start); elapsed > 3*time.Second {
+		t.Errorf("dial waited %v, want the handshake deadline of 200ms", elapsed)
+	}
+}
+
+// The handshake deadline must not outlive the handshake: the returned
+// connection belongs to the HTTP transport, which sets its own deadlines.
+func TestSOCKS5DialContext_HandshakeDeadlineIsCleared(t *testing.T) {
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+	go func() {
+		for {
+			conn, err := listener.Accept()
+			if err != nil {
+				return
+			}
+			go func(conn net.Conn) {
+				defer conn.Close()
+				greeting := make([]byte, 3)
+				if _, err := conn.Read(greeting); err != nil {
+					return
+				}
+				if _, err := conn.Write([]byte{5, 0}); err != nil {
+					return
+				}
+				request := make([]byte, 64)
+				if _, err := conn.Read(request); err != nil {
+					return
+				}
+				if _, err := conn.Write([]byte{5, 0, 0, 1, 0, 0, 0, 0, 0, 0}); err != nil {
+					return
+				}
+				buf := make([]byte, 16)
+				for {
+					n, err := conn.Read(buf)
+					if err != nil {
+						return
+					}
+					if _, err := conn.Write(buf[:n]); err != nil {
+						return
+					}
+				}
+			}(conn)
+		}
+	}()
+
+	dialer := NewSOCKS5Dialer(listener.Addr().String(), 200*time.Millisecond)
+	conn, err := dialer.DialContext(context.Background(), "tcp", "example.com:80")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+
+	time.Sleep(400 * time.Millisecond)
+	if _, err := conn.Write([]byte("ping")); err != nil {
+		t.Fatalf("write after the handshake deadline failed: %v", err)
+	}
+	conn.SetReadDeadline(time.Now().Add(2 * time.Second))
+	echo := make([]byte, 4)
+	if _, err := conn.Read(echo); err != nil {
+		t.Fatalf("read after the handshake deadline failed: %v", err)
+	}
+	if string(echo) != "ping" {
+		t.Fatalf("echo = %q", echo)
+	}
+}

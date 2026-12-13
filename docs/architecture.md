@@ -18,6 +18,7 @@ internal/tunnel/     — TunnelManager, TunnelInstance, Xray lifecycle, watchers
   │                  ExtractMetricLabelsFromXrayConfig, StartXray
 share_links.go  VMess, Trojan and Shadowsocks share-link conversion
     ├─ share_links_hysteria_wireguard.go  Hysteria2 and WireGuard share-link conversion, UDP mask helpers
+    └─ xray_log.go  routes the embedded core's log messages through slog
   ├─ xray_init.go    Side-effect registration of embedded Xray protocols, transports and features
   ├─ manager.go      TunnelManager, source cache/reconciliation, InitializeTunnels, RunTunnelChecker,
   │                  BackoffDuration, WaitForSOCKSPort,

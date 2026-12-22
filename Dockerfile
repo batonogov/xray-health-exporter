@@ -15,7 +15,7 @@ ARG COMMIT=unknown
 RUN CGO_ENABLED=0 GOOS=linux go build -ldflags="-s -w -X main.Version=${VERSION} -X main.Commit=${COMMIT}" -o xray-health-exporter ./cmd/exporter
 
 # Runtime image
-FROM alpine:3.25.0
+FROM alpine:3.25.1
 
 RUN apk --no-cache --no-scripts add ca-certificates && \
     addgroup -g 10001 xray && \

@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.9.2](https://github.com/batonogov/xray-health-exporter/compare/v1.9.1...v1.9.2) (2026-12-24)
+
+
+### Bug Fixes
+
+* **docker:** upgrade base packages in the runtime image ([#213](https://github.com/batonogov/xray-health-exporter/issues/213)) ([4b039fd](https://github.com/batonogov/xray-health-exporter/commit/4b039fd22e6c4104b1cb3e74412e0a72d2a5c263))
+
 ## [1.9.1](https://github.com/batonogov/xray-health-exporter/compare/v1.9.0...v1.9.1) (2026-12-24)
 
 

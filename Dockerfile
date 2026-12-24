@@ -17,7 +17,9 @@ RUN CGO_ENABLED=0 GOOS=linux go build -ldflags="-s -w -X main.Version=${VERSION}
 # Runtime image
 FROM alpine:3.25.1
 
-RUN apk --no-cache --no-scripts add ca-certificates && \
+# Pick up fixes published to the Alpine repositories since the base tag was cut (busybox, apk-tools).
+RUN apk --no-cache --no-scripts upgrade && \
+    apk --no-cache --no-scripts add ca-certificates && \
     addgroup -g 10001 xray && \
     adduser -D -u 10001 -G xray xray
 

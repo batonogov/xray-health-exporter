@@ -1,5 +1,14 @@
 # Changelog
 
+## [1.9.1](https://github.com/batonogov/xray-health-exporter/compare/v1.9.0...v1.9.1) (2026-12-24)
+
+
+### Dependencies
+
+* **deps:** bump alpine ([#209](https://github.com/batonogov/xray-health-exporter/issues/209)) ([3d42e43](https://github.com/batonogov/xray-health-exporter/commit/3d42e438cbff4044e2b5ec0905dea50c7d209bce))
+* **deps:** bump the github-actions group with 3 updates ([#211](https://github.com/batonogov/xray-health-exporter/issues/211)) ([6688ab5](https://github.com/batonogov/xray-health-exporter/commit/6688ab50ccd348f5096419ea283922a1af42e85d))
+* **deps:** bump the go-dependencies group with 2 updates ([#210](https://github.com/batonogov/xray-health-exporter/issues/210)) ([daf8f62](https://github.com/batonogov/xray-health-exporter/commit/daf8f621c7729f50074e9a2bae5d3e62a1f71e72))
+
 ## [1.9.0](https://github.com/batonogov/xray-health-exporter/compare/v1.8.5...v1.9.0) (2026-12-13)
 
 
